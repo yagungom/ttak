@@ -4,8 +4,8 @@ import { FIELD } from './config.js';
 import { ART } from './art.js';
 
 const TAU = Math.PI * 2;
-export const INK = '#2b2140';
-export const FONT = 'system-ui, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif';
+export const INK = '#12264f';
+export const FONT = 'Pretendard, system-ui, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const D2R = Math.PI / 180;
 
