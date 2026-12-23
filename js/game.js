@@ -94,7 +94,7 @@ export class BaseballEngine {
     this.W = W; this.H = H; this.cv.width = W; this.cv.height = H;
     const portrait = H > W;
     this.camF = portrait ? W * 1.7 : Math.min(W * 1.09, H * 1.94);
-    this.cam.cx = W / 2; this.cam.cy = H * (portrait ? 0.44 : 0.5);
+    this.cam.cx = W * (this.demo && !portrait ? 0.4 : 0.5); this.cam.cy = H * (portrait ? (this.demo ? 0.24 : 0.44) : 0.5);
     this._fieldCache = null;
     if (this.camMode === 'pitch') this._pitchCam();
   }
@@ -226,9 +226,9 @@ export class BaseballEngine {
     return { lx: clamp((a.x - pad.cx) / pad.hw, -1.3, 1.3), ly: clamp((pad.cy - a.y) / pad.hh, -1.3, 1.3) };
   }
   _zoneRectPitch() {
-    if (!this._zr || this._zrKey !== `${this.W}x${this.H}`) {
+    if (!this._zr || this._zrKey !== `${this.W}x${this.H}x${this.cam.cx}`) {
       const c = new Cam3(); c.cx = this.cam.cx; c.cy = this.cam.cy; c.set(PITCH_CAM.p, PITCH_CAM.t, this.camF);
-      this._zr = zoneRect(c); this._zrKey = `${this.W}x${this.H}`; this._zrCam = c;
+      this._zr = zoneRect(c); this._zrKey = `${this.W}x${this.H}x${this.cam.cx}`; this._zrCam = c;
     }
     return this._zr;
   }
@@ -370,14 +370,14 @@ export class BaseballEngine {
   get active() { return ['countdown', 'windup', 'pitch', 'call', 'hit', 'change'].includes(this.state); }
 
   startDemo() {
-    this.demo = true; this.frozen = null; this.banner = null;
-    this.setPlayers([{ name: '🤖', type: 'cpu' }, { name: '🤖', type: 'cpu' }]);
+    this.demo = true; this.frozen = null; this.banner = null; this.resize(this.W, this.H, true);
+    this.setPlayers([{ name: '컴퓨터', type: 'cpu' }, { name: '컴퓨터', type: 'cpu' }]);
     this.innings = 99;
     this._startMatch();
   }
 
   enterLobby() {
-    this.demo = false; this.frozen = null; this.banner = null; this.hint = null;
+    this.demo = false; this.resize(this.W, this.H, true); this.frozen = null; this.banner = null; this.hint = null;
     for (const p of this.players) { p.score = 0; p.ready = p.cpu; p.readyHitT = -9; p.hand = p.cpu ? 1 : null; p.readyPos = null; }
     this.ball.mode = 'none'; this.pitch = null; this.hit = null; this.camMode = 'pitch'; this._pitchCam();
     this._setState('lobby');
@@ -421,7 +421,7 @@ export class BaseballEngine {
   _halfBanner() {
     if (this.demo) return;
     const B = this.players[this.batSide], P = this.players[this.pitSide];
-    this.banner = { title: `${this.game.inning}회 ${this.game.half ? '말' : '초'}`, sub: `⚾ ${B.name} 공격 · 🧢 ${P.name} 수비`, color: B.color, t: 0, life: 2.4 };
+    this.banner = { title: `${this.game.inning}회 ${this.game.half ? '말' : '초'}`, sub: `${B.name} 치기 · ${P.name} 던지기`, color: B.color, t: 0, life: 2.4 };
   }
 
   _newPitch() {
@@ -462,7 +462,7 @@ export class BaseballEngine {
     this.lastSwing = null;
     this.snd('throwBall', pe);
     const rp = this.cam.proj(x0, ry + 0.4, rz);
-    if (rp && !this.demo) this._pop(`${this.pitch.kmh}km/h${this.pitch.kmh >= 140 ? ' 🔥' : ''}`, rp.x + 150 * this.ui, rp.y + 40 * this.ui, '#fff', 34 * this.ui);
+    if (rp && !this.demo) this._pop(`${this.pitch.kmh}km/h${this.pitch.kmh >= 140 ? '!' : ''}`, rp.x + 150 * this.ui, rp.y + 40 * this.ui, '#fff', 34 * this.ui);
     if (B.cpu) this._cpuPlanSwing();
     this._setState('pitch');
   }
@@ -638,7 +638,7 @@ export class BaseballEngine {
     this.ball.mode = 'none'; this.pitch = null;
     const B = this.players[this.batSide], P = this.players[this.pitSide];
     if (!this.demo) {
-      this.banner = { title: '공수교대!', sub: `${g.inning}회 ${g.half ? '말' : '초'} · ⚾ ${B.name} 공격 · 🧢 ${P.name} 수비`, color: B.color, t: 0, life: RULES.CHANGE_SEC };
+      this.banner = { title: '공수교대!', sub: `${g.inning}회 ${g.half ? '말' : '초'} · ${B.name} 치기 · ${P.name} 던지기`, color: B.color, t: 0, life: RULES.CHANGE_SEC };
       this.snd('change');
     }
     if (this.camMode !== 'pitch') this.camMode = 'back';
@@ -650,7 +650,7 @@ export class BaseballEngine {
     this.ball.mode = 'none'; this.pitch = null;
     for (const p of this.players) { p.ready = p.cpu; p.readyHitT = -9; p.readyPos = null; }
     const [a, b] = this.players, w = a.score === b.score ? -1 : a.score > b.score ? 0 : 1;
-    this.banner = { title: w < 0 ? '무승부!' : `🏆 ${this.players[w].name} 승리!`, sub: `${a.score}m : ${b.score}m`, color: w < 0 ? '#9b5de5' : this.players[w].color, t: 0, life: 3.2, big: true };
+    this.banner = { title: w < 0 ? '무승부!' : `${this.players[w].name} 승리!`, sub: `${a.score}m : ${b.score}m`, color: w < 0 ? '#1f7fe0' : this.players[w].color, t: 0, life: 3.2, big: true };
     for (let i = 0; i < 140; i++) this.fx.push({ k: 'conf', x: rand(0, this.W), y: rand(-200, -10), vx: rand(-60, 60), vy: rand(60, 220), r: rand(5, 10), rot: rand(0, TAU), vr: rand(-6, 6), t: 0, life: rand(3, 5), color: ['#ffd93d', '#ff6b6b', '#4d96ff', '#3ecfb2', '#9b5de5', '#fff'][i % 6] });
     this.snd('fanfare');
     this._setState('over');
@@ -944,7 +944,7 @@ export class BaseballEngine {
       const h = this.hit;
       groundRing(c, cam, h.lx, h.lz, 1.6 + Math.sin(this.time * 6) * 0.3, h.hr ? '#ffd93d' : '#fff', 4);
       const q = cam.proj(h.lx, 2.6, h.lz);
-      if (q && (!this.banner || this.demo)) text(c, `${h.D}m`, q.x, q.y, { size: clamp(q.k * 1.6, 20, 64) * this.ui, color: '#ffd93d', sw: 7 });
+      if (q && !this.banner && !this.demo) text(c, `${h.D}m`, q.x, q.y, { size: clamp(q.k * 1.6, 20, 64) * this.ui, color: '#ffd93d', sw: 7 });
     }
     if (showPeople) {
       const side = P.cpu || this._isTouch(P) ? 1 : P.armSide;
@@ -1029,7 +1029,7 @@ export class BaseballEngine {
       c.restore();
     }
     const q = drawBall3(c, cam, b.x, b.y, b.z, b.rot, 4.5 * this.ui);
-    if (q && !h.landed) {
+    if (q && !h.landed && !this.demo) {
       const dist = Math.round(Math.hypot(b.x, b.z));
       text(c, `${dist}m`, q.x, q.y - q.r - 24 * this.ui, { size: 34 * this.ui, color: '#fff', sw: 6 });
     }
@@ -1057,12 +1057,12 @@ export class BaseballEngine {
     const pad = this._aimPad(P.side), two = this._humans().length > 1, ui = this.ui;
     if (two) {
       c.save(); c.globalAlpha = 0.9;
-      rrect(c, pad.cx - pad.hw, pad.cy - pad.hh, pad.hw * 2, pad.hh * 2, 14 * ui); c.fillStyle = 'rgba(20,14,50,0.35)'; c.fill();
+      rrect(c, pad.cx - pad.hw, pad.cy - pad.hh, pad.hw * 2, pad.hh * 2, 14 * ui); c.fillStyle = 'rgba(18,38,79,0.35)'; c.fill();
       c.lineWidth = 3; c.strokeStyle = P.color; c.stroke();
       c.strokeStyle = 'rgba(255,255,255,0.4)'; c.lineWidth = 1.5; c.beginPath();
       for (let i = 1; i < 3; i++) { c.moveTo(pad.cx - pad.hw + pad.hw * 2 * i / 3, pad.cy - pad.hh); c.lineTo(pad.cx - pad.hw + pad.hw * 2 * i / 3, pad.cy + pad.hh); c.moveTo(pad.cx - pad.hw, pad.cy - pad.hh + pad.hh * 2 * i / 3); c.lineTo(pad.cx + pad.hw, pad.cy - pad.hh + pad.hh * 2 * i / 3); }
       c.stroke(); c.restore();
-      text(c, '🧢 던질 곳 판', pad.cx, pad.cy - pad.hh - 22 * ui, { size: 22 * ui });
+      text(c, '던질 곳 판', pad.cx, pad.cy - pad.hh - 22 * ui, { size: 22 * ui });
     }
     if (this.aim) {
       const { lx, ly } = this._aimToZone(this.aim), zr = zoneRect(this.cam);
@@ -1079,8 +1079,8 @@ export class BaseballEngine {
   // ── 카메라 대기실: 카메라 화면 전체 + 각자 앞에 공 ──
   _drawCameraLobby(c) {
     const W = this.W, H = this.H;
-    if (!this.input.drawTo(c, W, H)) { c.fillStyle = '#1b1640'; c.fillRect(0, 0, W, H); }
-    c.fillStyle = 'rgba(14,10,40,0.22)'; c.fillRect(0, 0, W, H);
+    if (!this.input.drawTo(c, W, H)) { c.fillStyle = '#173f9c'; c.fillRect(0, 0, W, H); }
+    c.fillStyle = 'rgba(10,30,84,0.18)'; c.fillRect(0, 0, W, H);
     c.save(); c.setLineDash([14, 14]); c.strokeStyle = 'rgba(255,255,255,0.5)'; c.lineWidth = 3;
     c.beginPath(); c.moveTo(W / 2, 0); c.lineTo(W / 2, H); c.stroke(); c.restore();
     for (const p of this.players) {
@@ -1088,7 +1088,7 @@ export class BaseballEngine {
       if (!p.present || !p.body.ok) {
         c.save(); c.globalAlpha = 0.55 + Math.sin(this.time * 3) * 0.15; c.setLineDash([12, 10]); c.lineWidth = 5; c.strokeStyle = '#fff';
         c.beginPath(); c.arc(cx, 300, 46, 0, TAU); c.stroke(); rrect(c, cx - 70, 360, 140, 200, 50); c.stroke(); c.restore();
-        text(c, `${SIDE_LABELS[p.side]} 선수는 여기에 서요 🙋`, cx, 610, { size: 28 });
+        text(c, `${SIDE_LABELS[p.side]} 선수는 여기에 서요`, cx, 610, { size: 28 });
         continue;
       }
       for (let hi = 0; hi < 2; hi++) {
@@ -1097,11 +1097,11 @@ export class BaseballEngine {
         const k = 1 + Math.sin(this.time * 6) * 0.08;
         c.beginPath(); c.arc(h.x, h.y, 24 * k, 0, TAU); c.fillStyle = p.ready ? p.color : 'rgba(255,217,61,0.85)'; c.fill(); c.lineWidth = 4; c.strokeStyle = INK; c.stroke();
       }
-      text(c, `${p.type === 'kid' ? '🧒 ' : ''}${p.name}`, p.body.x, Math.max(40, p.body.headY - 24), { size: 28, color: '#fff', stroke: p.color, sw: 8 });
+      text(c, p.name, p.body.x, Math.max(40, p.body.headY - 24), { size: 28, color: '#fff', stroke: p.color, sw: 8 });
     }
     for (const p of this.players) {
       const x = p.side ? W * 0.75 : W * 0.25;
-      if (p.ready) { const k = clamp((this.time - p.readyHitT) * 3, 0, 1); text(c, '준비 완료! ✅', x, 150 + (1 - k) * 20, { size: 40 }); continue; }
+      if (p.ready) { const k = clamp((this.time - p.readyHitT) * 3, 0, 1); text(c, '준비 완료!', x, 150 + (1 - k) * 20, { size: 40 }); continue; }
       if (!p.present) continue;
       const q = this._readyBallAt(p.side), pulse = 1 + Math.sin(this.time * 6) * 0.08;
       c.beginPath(); c.arc(q.x, q.y, 52 * pulse, 0, TAU); c.fillStyle = 'rgba(255,255,255,0.22)'; c.fill(); c.lineWidth = 4; c.strokeStyle = 'rgba(255,255,255,0.85)'; c.stroke();
@@ -1113,11 +1113,10 @@ export class BaseballEngine {
 
   _drawTouchReady(c) {
     const ui = this.ui;
-    c.fillStyle = 'rgba(14,10,40,0.25)'; c.fillRect(0, 0, this.W, this.H);
     for (const p of this.players) {
       if (p.cpu) continue;
       const q = this._readyBallAt(p.side);
-      if (p.ready) { text(c, '준비 완료! ✅', q.x, q.y, { size: 38 * ui }); continue; }
+      if (p.ready) { text(c, '준비 완료!', q.x, q.y, { size: 38 * ui }); continue; }
       const pulse = 1 + Math.sin(this.time * 6) * 0.08;
       c.beginPath(); c.arc(q.x, q.y, 58 * ui * pulse, 0, TAU); c.fillStyle = 'rgba(255,255,255,0.25)'; c.fill(); c.lineWidth = 4; c.strokeStyle = '#fff'; c.stroke();
       drawBall(c, q.x, q.y, 36 * ui, this.time * 2);
@@ -1135,8 +1134,8 @@ export class BaseballEngine {
       const active = (role === 'pit' && this.state === 'windup') || (role === 'bat' && this.state === 'pitch');
       c.save();
       rrect(c, x, y, w, h, 16); c.clip();
-      if (!this.input.drawHalf(c, p.side, x, y, w, h)) { c.fillStyle = '#1b1640'; c.fillRect(x, y, w, h); }
-      if (!p.present) { c.fillStyle = 'rgba(14,10,40,0.6)'; c.fillRect(x, y, w, h); text(c, '🙈', x + w / 2, y + h / 2, { size: 54, stroke: null }); }
+      if (!this.input.drawHalf(c, p.side, x, y, w, h)) { c.fillStyle = '#173f9c'; c.fillRect(x, y, w, h); }
+      if (!p.present) { c.fillStyle = 'rgba(10,30,84,0.6)'; c.fillRect(x, y, w, h); text(c, '안 보여요', x + w / 2, y + h / 2, { size: 30 }); }
       // 던지고 치는 손
       const hd = p.hand != null ? p.hands[p.hand] : null;
       if (hd?.on && p.present) {
@@ -1151,11 +1150,11 @@ export class BaseballEngine {
       }
       c.restore();
       rrect(c, x, y, w, h, 16); c.lineWidth = active ? 6 + Math.sin(this.time * 8) * 2 : 4; c.strokeStyle = active ? '#ffd93d' : p.color; c.stroke();
-      const label = `${role === 'bat' ? '⚾ 타자' : '🧢 투수'} ${p.name}`;
+      const label = `${role === 'bat' ? '타자' : '투수'} ${p.name}`;
       c.font = `900 22px ${FONT}`;
       const lw = Math.min(w, c.measureText(label).width + 26);
-      rrect(c, x + w / 2 - lw / 2, y + h - 18, lw, 36, 18); c.fillStyle = p.color; c.fill(); c.lineWidth = 3; c.strokeStyle = INK; c.stroke();
-      text(c, label, x + w / 2, y + h, { size: 22, stroke: null });
+      rrect(c, x + w / 2 - lw / 2, y + h - 18, lw, 36, 18); c.fillStyle = p.color; c.fill();
+      text(c, label, x + w / 2, y + h, { size: 22, sw: 4 });
     }
   }
 
@@ -1163,12 +1162,13 @@ export class BaseballEngine {
     if (this.state === 'lobby' || this.state === 'countdown' && this.stateT < 0.1) return;
     const ui = this.ui, g = this.game, W = this.W;
     const w = Math.min(560 * ui, W - 16), h = 96 * ui, x = W / 2 - w / 2, y = 10 * ui;
-    rrect(c, x, y, w, h, 20 * ui); c.fillStyle = 'rgba(255,250,242,0.95)'; c.fill(); c.lineWidth = 4; c.strokeStyle = INK; c.stroke();
+    rrect(c, x, y + 5 * ui, w, h, 24 * ui); c.fillStyle = 'rgba(18,38,79,0.28)'; c.fill();
+    rrect(c, x, y, w, h, 24 * ui); c.fillStyle = '#fff'; c.fill();
     // 회
     const ix = x + 52 * ui;
     const over = this.state === 'over';
     text(c, over ? '경기' : `${Math.min(g.inning, this.innings)}회`, ix, y + h * 0.4, { size: 32 * ui, color: INK, stroke: null });
-    text(c, over ? '끝' : g.half ? '▼ 말' : '▲ 초', ix, y + h * 0.75, { size: 20 * ui, color: '#7a6b8f', stroke: null });
+    text(c, over ? '끝' : g.half ? '▼ 말' : '▲ 초', ix, y + h * 0.75, { size: 20 * ui, color: '#4f6489', stroke: null });
     // 두 팀 거리
     const mx0 = x + 104 * ui, mx1 = x + w - 150 * ui;
     for (const p of this.players) {
@@ -1183,7 +1183,7 @@ export class BaseballEngine {
     const cx = x + w - 120 * ui;
     const dots = (label, n, max, col, ry) => {
       text(c, label, cx, ry, { size: 22 * ui, color: INK, stroke: null, align: 'left' });
-      for (let i = 0; i < max; i++) { c.beginPath(); c.arc(cx + (36 + i * 26) * ui, ry, 9 * ui, 0, TAU); c.fillStyle = i < n ? col : '#e4dcef'; c.fill(); c.lineWidth = 2; c.strokeStyle = INK; c.stroke(); }
+      for (let i = 0; i < max; i++) { c.beginPath(); c.arc(cx + (36 + i * 26) * ui, ry, 9 * ui, 0, TAU); c.fillStyle = i < n ? col : '#dbe7f8'; c.fill(); }
     };
     dots('S', g.strikes, RULES.STRIKES - 1, '#f2a516', y + h * 0.3);
     dots('O', g.outs, RULES.OUTS - 1, '#e8414f', y + h * 0.7);
@@ -1194,24 +1194,28 @@ export class BaseballEngine {
     const P = this.players[this.pitSide], B = this.players[this.batSide], ui = this.ui;
     let msg = '';
     if (this.state === 'windup' && !P.cpu) {
-      if (this._isTouch(P)) msg = this._humans().length > 1 ? `🧢 ${P.name}: 던질 곳 판을 누르고 휙 쓸어요!` : `🧢 던질 곳을 누르고 휙 쓸어요! (빠를수록 빠른 공)`;
-      else msg = performance.now() - (P.raisedAt ?? -1e9) < 1200 ? `🧢 ${P.name}: 좋아요! 이제 앞으로 휙 내리면서 던져요!` : `🧢 ${P.name}: 공 든 손을 머리 위로 들었다가 앞으로 휙!`;
-      if (this.stateT > RULES.WINDUP_HINT_SEC) msg = `⏰ ${Math.ceil(RULES.WINDUP_AUTO_SEC - this.stateT)}초 뒤에 자동으로 살살 던져요`;
-    } else if (this.state === 'windup' && P.cpu && !B.cpu) msg = `⚾ ${B.name} 준비! 🤖 컴퓨터가 던져요`;
+      if (this._isTouch(P)) msg = this._humans().length > 1 ? `${P.name}: 던질 곳 판을 누르고 휙 쓸어요!` : `던질 곳을 누르고 휙 쓸어요! (빠를수록 빠른 공)`;
+      else msg = performance.now() - (P.raisedAt ?? -1e9) < 1200 ? `${P.name}: 좋아요! 이제 앞으로 휙 내리면서 던져요!` : `${P.name}: 공 든 손을 머리 위로 들었다가 앞으로 휙!`;
+      if (this.stateT > RULES.WINDUP_HINT_SEC) msg = `${Math.ceil(RULES.WINDUP_AUTO_SEC - this.stateT)}초 뒤에 자동으로 살살 던져요`;
+    } else if (this.state === 'windup' && P.cpu && !B.cpu) msg = `${B.name} 준비! 컴퓨터가 던져요`;
     else if (this.state === 'pitch' && !B.cpu && !this.pitch?.swung) {
-      if (this._isTouch(B)) msg = this._humans().length > 1 ? `⚾ ${B.name}: 공이 오면 내 쪽 화면을 톡! (옆으로 휙 = 세게)` : '⚾ 공이 오면 공 높이를 톡! (옆으로 휙 쓸면 세게)';
-      else msg = LEVELS[B.type].assist ? `⚾ ${B.name}: 공이 동그라미에 들어올 때 바깥에서 안쪽으로 휙!` : `⚾ ${B.name}: 손을 몸 바깥에 두고, 공이 오면 안쪽으로 휙!`;
+      if (this._isTouch(B)) msg = this._humans().length > 1 ? `${B.name}: 공이 오면 내 쪽 화면을 톡! (옆으로 휙 = 세게)` : '공이 오면 공 높이를 톡! (옆으로 휙 쓸면 세게)';
+      else msg = LEVELS[B.type].assist ? `${B.name}: 공이 동그라미에 들어올 때 바깥에서 안쪽으로 휙!` : `${B.name}: 손을 몸 바깥에 두고, 공이 오면 안쪽으로 휙!`;
     }
     const hudB = 10 * ui + 96 * ui;
     if (msg) this._pill(c, msg, this.W / 2, hudB + 34 * ui, 24 * ui);
     else if (this.state === 'windup' || this.state === 'change') text(c, `${this.innings}회까지 · 날아간 거리 합계로 승부`, this.W / 2, hudB + 20 * ui, { size: 18 * ui, color: '#fff', sw: 5 });
   }
 
+  // 흰 알약 판에 한 줄 글 (화면보다 넓으면 줄임)
   _pill(c, msg, x, y, size) {
     c.font = `900 ${size}px ${FONT}`;
-    const w = Math.min(c.measureText(msg).width + size * 1.7, this.W - 12), h = size * 1.9;
-    rrect(c, x - w / 2, y - h / 2, w, h, h / 2); c.fillStyle = 'rgba(255,250,242,0.94)'; c.fill(); c.lineWidth = 4; c.strokeStyle = INK; c.stroke();
-    text(c, msg, x, y + 1, { size, color: INK, stroke: null });
+    const w = c.measureText(msg).width + size * 1.9, h = size * 2.05, k = Math.min(1, (this.W - 24) / w);
+    c.save(); c.translate(x, y); c.scale(k, k);
+    rrect(c, -w / 2, -h / 2 + size * 0.16, w, h, h / 2); c.fillStyle = 'rgba(18,38,79,0.28)'; c.fill();
+    rrect(c, -w / 2, -h / 2, w, h, h / 2); c.fillStyle = '#fff'; c.fill();
+    text(c, msg, 0, 1, { size, color: INK, stroke: null });
+    c.restore();
   }
 
   _drawFx(c) {
@@ -1269,13 +1273,12 @@ export class BaseballEngine {
       c.globalAlpha = 1;
     }
     if (this.frozen === 'absent') {
-      c.fillStyle = 'rgba(14,11,34,0.6)'; c.fillRect(0, 0, W, H);
-      text(c, '⏸ 잠깐 멈춤', W / 2, H * 0.28, { size: 40, color: '#ffd93d' });
-      if (this.missing.length) {
-        text(c, '🙈', W / 2, H * 0.43, { size: 90, stroke: null });
-        text(c, this.missing.map((s) => `${this.players[s].name} 선수가 안 보여요`).join(' · '), W / 2, H * 0.58, { size: 38 });
-        text(c, `화면 ${this.missing.map((s) => SIDE_LABELS[s]).join('·')} 반쪽 안에 서 주세요`, W / 2, H * 0.67, { size: 28 });
-      } else text(c, '좋아요! 곧 다시 시작해요', W / 2, H / 2, { size: 44, color: '#ffd93d' });
+      const gone = this.missing, w = Math.min(760, W - 40), y = H * 0.36;
+      c.fillStyle = 'rgba(10,30,84,0.5)'; c.fillRect(0, 0, W, H);
+      rrect(c, W / 2 - w / 2, y + 7, w, 170, 36); c.fillStyle = 'rgba(18,38,79,0.28)'; c.fill();
+      rrect(c, W / 2 - w / 2, y, w, 170, 36); c.fillStyle = '#fff'; c.fill();
+      text(c, gone.length ? gone.map((s) => `${this.players[s].name} 선수가 안 보여요`).join(' · ') : '좋아요!', W / 2, y + 60, { size: gone.length > 1 ? 32 : 42, color: '#ff4b3e', stroke: null });
+      text(c, gone.length ? `화면 ${gone.map((s) => SIDE_LABELS[s]).join('·')} 반쪽 안에 서 주세요` : '곧 다시 시작해요', W / 2, y + 118, { size: 28, color: INK, stroke: null });
     }
   }
 
