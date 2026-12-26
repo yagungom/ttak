@@ -4,6 +4,7 @@
 // 개인정보: 카메라 영상은 이 기기의 메모리 안에서만 처리되고, 저장·전송되지 않습니다.
 import { SCREEN, QUALITY, PATHS } from './config.js';
 import { DuoPoseCore } from './pose-core.js';
+import { Cutout } from './cutout.js';
 
 const abs = (p) => new URL(p, document.baseURI).href;
 
@@ -17,6 +18,7 @@ export class DuoVision {
     this.stream = null; this.running = false;
     this.sides = [null, null];     // 최신 결과: Float32Array(33×3), 화면 좌표(px)
     this.seenAt = [0, 0];
+    this.cutout = new Cutout();    // 방을 지우고 오려 낸 두 사람
     this.listeners = new Set();
     this.ms = 0; this.fps = 0; this._fpsT = performance.now(); this._fpsN = 0;
     this.delegate = '-'; this.threaded = false;
@@ -31,8 +33,6 @@ export class DuoVision {
     const p = QUALITY[q] || QUALITY.high;
     this.quality = QUALITY[q] ? q : 'high';
     this.FW = p.w; this.FH = p.h; this.poseKind = p.pose;
-    this.small = document.createElement('canvas'); this.small.width = this.FW; this.small.height = this.FH;
-    this.sctx = this.small.getContext('2d');
     this._killWorker(); this.core = null; this.engineReady = false;
   }
 
@@ -105,10 +105,8 @@ export class DuoVision {
     this.running = false;
     if (this.stream) { this.stream.getTracks().forEach((t) => t.stop()); this.stream = null; }
     this.video.srcObject = null;
-    this.sides = [null, null];
+    this.sides = [null, null]; this.cutout.clear();
   }
-
-  get hasVideo() { return this.running && this.video.videoWidth > 0; }
 
   // 16:9 로 가운데 잘라낼 영역 (cover)
   _crop() {
@@ -118,28 +116,11 @@ export class DuoVision {
     return [sx, sy, sw, sh];
   }
 
-  // 게임 화면 배경으로 카메라 영상 그리기 (거울 반전)
-  drawTo(ctx, W, H) {
-    if (!this.hasVideo) return false;
-    const [sx, sy, sw, sh] = this._crop();
-    ctx.save();
-    if (this.mirror) { ctx.translate(W, 0); ctx.scale(-1, 1); }
-    ctx.drawImage(this.video, sx, sy, sw, sh, 0, 0, W, H);
-    ctx.restore();
-    return true;
-  }
+  // 게임 화면 전체에 두 사람을 그리기 — 방은 지우고 사람만 (거울 반전은 이미 되어 있음)
+  drawTo(ctx, W, H) { return this.cutout.draw(ctx, 0, 0, W, H); }
 
-  // 한 사람 쪽(반쪽) 영상만 작은 창에 그리기 — side 0 = 화면 왼쪽 사람 (거울 반전 반영)
-  drawHalf(ctx, side, dx, dy, dw, dh) {
-    if (!this.hasVideo) return false;
-    const [sx, sy, sw, sh] = this._crop(), hw = sw / 2;
-    const srcX = this.mirror ? (side === 0 ? sx + hw : sx) : (side === 0 ? sx : sx + hw);
-    ctx.save();
-    if (this.mirror) { ctx.translate(dx + dw, dy); ctx.scale(-1, 1); ctx.drawImage(this.video, srcX, sy, hw, sh, 0, 0, dw, dh); }
-    else ctx.drawImage(this.video, srcX, sy, hw, sh, dx, dy, dw, dh);
-    ctx.restore();
-    return true;
-  }
+  // 한 사람 쪽(반쪽)만 작은 창에 그리기 — side 0 = 화면 왼쪽 사람. 방은 지우고 사람만
+  drawHalf(ctx, side, dx, dy, dw, dh) { return this.cutout.draw(ctx, dx - side * dw, dy, dw * 2, dh); }
 
   onUpdate(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 
@@ -160,28 +141,32 @@ export class DuoVision {
     // 이전 프레임을 아직 처리 중이면 이번 프레임은 건너뜀 (밀리지 않게)
     if (this.busy) { if (performance.now() - this.busySince < (this.worker ? 4000 : 1500)) return; this.busy = false; }
     const [sx, sy, sw, sh] = this._crop();
-    const c = this.sctx;
-    c.save(); c.globalCompositeOperation = 'copy';
-    if (this.mirror) { c.translate(this.FW, 0); c.scale(-1, 1); }
-    c.drawImage(v, sx, sy, sw, sh, 0, 0, this.FW, this.FH);
-    c.restore();
+    const small = this.cutout.hold(this.FW, this.FH, (c, w, h) => {
+      c.save();
+      if (this.mirror) { c.translate(w, 0); c.scale(-1, 1); }
+      c.drawImage(v, sx, sy, sw, sh, 0, 0, w, h);
+      c.restore();
+    });
     this.busy = true; this.busySince = performance.now();
+    const id = ++this.fid;
     if (!this.firstSent) this.firstSent = this.busySince;
     if (this.worker) {
-      createImageBitmap(this.small).then((bmp) => {
+      createImageBitmap(small).then((bmp) => {
         if (!this.worker || !this.running) { bmp.close(); this.busy = false; return; }
-        this.worker.postMessage({ type: 'frame', id: ++this.fid, bitmap: bmp }, [bmp]);
+        this.worker.postMessage({ type: 'frame', id, bitmap: bmp }, [bmp]);
       }, () => { this.busy = false; });
     } else {
-      try { this._apply({ type: 'result', ...this.core.process(this.small) }); } catch (e) { console.warn(e); this.busy = false; }
+      try { this._apply({ type: 'result', id, ...this.core.process(small) }); } catch (e) { console.warn(e); this.busy = false; }
     }
   }
 
   _apply(r) {
     if (r?.type !== 'result') return;
-    this.busy = false;
-    if (!this.running) return;
+    const fresh = r.id === this.fid; // 기다리다 다시 보낸 뒤 늦게 온 결과면 지금 잡아 둔 장면과 짝이 안 맞음 → 오리기에는 안 씀
+    if (fresh) this.busy = false;
+    if (!this.running) { r.mask?.close?.(); return; }
     this.gotResult = true;
+    if (fresh) this.cutout.apply(r.mask); else r.mask?.close?.();
     const now = performance.now();
     for (let s = 0; s < 2; s++) {
       const a = r.sides?.[s];

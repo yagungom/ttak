@@ -3,6 +3,7 @@
 //  · 반쪽씩 보니 사람이 화면에서 더 크게 보여 손 위치가 더 정확함
 //  · 메인 화면과 워커(별도 처리)에서 같이 씀
 // 개인정보: 영상 프레임은 이 기기 안에서만 처리되고 저장·전송되지 않습니다.
+import { mergeMasks } from './cutout.js';
 
 function makeCanvas(w, h) {
   if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
@@ -37,7 +38,7 @@ export class DuoPoseCore {
       baseOptions: { modelAssetPath: this.poseModel, delegate },
       runningMode: 'VIDEO', numPoses: 1,
       minPoseDetectionConfidence: 0.45, minPosePresenceConfidence: 0.45, minTrackingConfidence: 0.45,
-      outputSegmentationMasks: false,
+      outputSegmentationMasks: true, // 작은 창에서 방을 지우고 사람만 보여 주기
     }), this.forceCpu);
     progress?.('왼쪽 선수 인식 준비 중…');
     const a = await make();
@@ -49,29 +50,31 @@ export class DuoPoseCore {
 
   // src: 이미 좌우반전·16:9로 잘린 프레임 (frameW×frameH)
   // 반환: sides[0|1] = Float32Array(33×3) [x, y, visibility] — x·y 는 '전체 화면' 기준 0~1
+  //       mask = 두 사람 모양을 합친 그림(ImageData) 또는 null
   process(src) {
     const t0 = performance.now();
     const sides = [null, null];
+    let mask = null;
     const { halfW, frameH } = this;
     for (let s = 0; s < 2; s++) {
       const c = this.ctx[s];
       c.drawImage(src, s * halfW, 0, halfW, frameH, 0, 0, halfW, frameH);
       let ts = performance.now(); if (ts <= this.lastTs[s]) ts = this.lastTs[s] + 1; this.lastTs[s] = ts;
       try {
-        this.posers[s].detectForVideo(this.cv[s], ts, (res) => {
-          const lm = res.landmarks?.[0];
-          if (!lm || lm.length < N_LM) return;
-          const out = new Float32Array(N_LM * 3);
-          for (let i = 0; i < N_LM; i++) {
-            out[i * 3] = (s + lm[i].x) * 0.5; // 반쪽 좌표 → 전체 화면 좌표
-            out[i * 3 + 1] = lm[i].y;
-            out[i * 3 + 2] = lm[i].visibility ?? 1;
-          }
-          sides[s] = out;
-        });
+        const res = this.posers[s].detectForVideo(this.cv[s], ts); // 콜백으로 받으면 사람 모양이 빈 채로 와서 돌려받는 방식으로 씀
+        mask = mergeMasks(mask, res.segmentationMasks, src.width, src.height, s * halfW);
+        const lm = res.landmarks?.[0];
+        if (!lm || lm.length < N_LM) continue;
+        const out = new Float32Array(N_LM * 3);
+        for (let i = 0; i < N_LM; i++) {
+          out[i * 3] = (s + lm[i].x) * 0.5; // 반쪽 좌표 → 전체 화면 좌표
+          out[i * 3 + 1] = lm[i].y;
+          out[i * 3 + 2] = lm[i].visibility ?? 1;
+        }
+        sides[s] = out;
       } catch (e) { console.warn('pose error', e); }
     }
     this.ms = this.ms * 0.85 + (performance.now() - t0) * 0.15;
-    return { sides, ms: this.ms };
+    return { sides, mask, ms: this.ms };
   }
 }
