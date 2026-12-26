@@ -1076,11 +1076,11 @@ export class BaseballEngine {
     }
   }
 
-  // ── 카메라 대기실: 카메라 화면 전체 + 각자 앞에 공 ──
+  // ── 카메라 대기실: 야구장 앞에 오려 낸 두 사람 + 각자 앞에 공 ──
   _drawCameraLobby(c) {
     const W = this.W, H = this.H;
-    if (!this.input.drawTo(c, W, H)) { c.fillStyle = '#173f9c'; c.fillRect(0, 0, W, H); }
-    c.fillStyle = 'rgba(10,30,84,0.18)'; c.fillRect(0, 0, W, H);
+    drawField(c, this.cam, W, H);
+    this.input.drawTo(c, W, H);
     c.save(); c.setLineDash([14, 14]); c.strokeStyle = 'rgba(255,255,255,0.5)'; c.lineWidth = 3;
     c.beginPath(); c.moveTo(W / 2, 0); c.lineTo(W / 2, H); c.stroke(); c.restore();
     for (const p of this.players) {
@@ -1134,7 +1134,9 @@ export class BaseballEngine {
       const active = (role === 'pit' && this.state === 'windup') || (role === 'bat' && this.state === 'pitch');
       c.save();
       rrect(c, x, y, w, h, 16); c.clip();
-      if (!this.input.drawHalf(c, p.side, x, y, w, h)) { c.fillStyle = '#173f9c'; c.fillRect(x, y, w, h); }
+      // 방 대신 야구장(하늘·담장·잔디)을 깔고, 그 앞에 사람만 오려 세움
+      for (const [y0, col] of [[0, '#8fd0ff'], [0.5, '#1d3f94'], [0.62, '#46b46b']]) { c.fillStyle = col; c.fillRect(x, y + h * y0, w, h * (1 - y0)); }
+      this.input.drawHalf(c, p.side, x, y, w, h);
       if (!p.present) { c.fillStyle = 'rgba(10,30,84,0.6)'; c.fillRect(x, y, w, h); text(c, '안 보여요', x + w / 2, y + h / 2, { size: 30 }); }
       // 던지고 치는 손
       const hd = p.hand != null ? p.hands[p.hand] : null;
