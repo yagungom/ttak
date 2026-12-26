@@ -38,7 +38,7 @@ export class DuoPoseCore {
       baseOptions: { modelAssetPath: this.poseModel, delegate },
       runningMode: 'VIDEO', numPoses: 1,
       minPoseDetectionConfidence: 0.45, minPosePresenceConfidence: 0.45, minTrackingConfidence: 0.45,
-      outputSegmentationMasks: true, // 작은 창에서 방을 지우고 사람만 보여 주기
+      outputSegmentationMasks: true, // 준비 화면에서 방을 지우고 사람만 보여 주기
     }), this.forceCpu);
     progress?.('왼쪽 선수 인식 준비 중…');
     const a = await make();

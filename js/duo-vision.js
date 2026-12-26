@@ -108,6 +108,8 @@ export class DuoVision {
     this.sides = [null, null]; this.cutout.clear();
   }
 
+  get hasVideo() { return this.running && this.video.videoWidth > 0; }
+
   // 16:9 로 가운데 잘라낼 영역 (cover)
   _crop() {
     const v = this.video, tr = this.W / this.H, vr = v.videoWidth / v.videoHeight;
@@ -119,8 +121,17 @@ export class DuoVision {
   // 게임 화면 전체에 두 사람을 그리기 — 방은 지우고 사람만 (거울 반전은 이미 되어 있음)
   drawTo(ctx, W, H) { return this.cutout.draw(ctx, 0, 0, W, H); }
 
-  // 한 사람 쪽(반쪽)만 작은 창에 그리기 — side 0 = 화면 왼쪽 사람. 방은 지우고 사람만
-  drawHalf(ctx, side, dx, dy, dw, dh) { return this.cutout.draw(ctx, dx - side * dw, dy, dw * 2, dh); }
+  // 한 사람 쪽(반쪽) 영상만 작은 창에 그리기 — side 0 = 화면 왼쪽 사람 (거울 반전 반영)
+  drawHalf(ctx, side, dx, dy, dw, dh) {
+    if (!this.hasVideo) return false;
+    const [sx, sy, sw, sh] = this._crop(), hw = sw / 2;
+    const srcX = this.mirror ? (side === 0 ? sx + hw : sx) : (side === 0 ? sx : sx + hw);
+    ctx.save();
+    if (this.mirror) { ctx.translate(dx + dw, dy); ctx.scale(-1, 1); ctx.drawImage(this.video, srcX, sy, hw, sh, 0, 0, dw, dh); }
+    else ctx.drawImage(this.video, srcX, sy, hw, sh, dx, dy, dw, dh);
+    ctx.restore();
+    return true;
+  }
 
   onUpdate(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 

@@ -1134,9 +1134,7 @@ export class BaseballEngine {
       const active = (role === 'pit' && this.state === 'windup') || (role === 'bat' && this.state === 'pitch');
       c.save();
       rrect(c, x, y, w, h, 16); c.clip();
-      // 방 대신 야구장(하늘·담장·잔디)을 깔고, 그 앞에 사람만 오려 세움
-      for (const [y0, col] of [[0, '#8fd0ff'], [0.5, '#1d3f94'], [0.62, '#46b46b']]) { c.fillStyle = col; c.fillRect(x, y + h * y0, w, h * (1 - y0)); }
-      this.input.drawHalf(c, p.side, x, y, w, h);
+      if (!this.input.drawHalf(c, p.side, x, y, w, h)) { c.fillStyle = '#173f9c'; c.fillRect(x, y, w, h); }
       if (!p.present) { c.fillStyle = 'rgba(10,30,84,0.6)'; c.fillRect(x, y, w, h); text(c, '안 보여요', x + w / 2, y + h / 2, { size: 30 }); }
       // 던지고 치는 손
       const hd = p.hand != null ? p.hands[p.hand] : null;
