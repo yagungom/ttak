@@ -1076,11 +1076,11 @@ export class BaseballEngine {
     }
   }
 
-  // ── 카메라 대기실: 카메라 화면 전체 + 각자 앞에 공 ──
+  // ── 카메라 대기실: 야구장 앞에 오려 낸 두 사람 + 각자 앞에 공 ──
   _drawCameraLobby(c) {
     const W = this.W, H = this.H;
-    if (!this.input.drawTo(c, W, H)) { c.fillStyle = '#173f9c'; c.fillRect(0, 0, W, H); }
-    c.fillStyle = 'rgba(10,30,84,0.18)'; c.fillRect(0, 0, W, H);
+    drawField(c, this.cam, W, H);
+    this.input.drawTo(c, W, H);
     c.save(); c.setLineDash([14, 14]); c.strokeStyle = 'rgba(255,255,255,0.5)'; c.lineWidth = 3;
     c.beginPath(); c.moveTo(W / 2, 0); c.lineTo(W / 2, H); c.stroke(); c.restore();
     for (const p of this.players) {

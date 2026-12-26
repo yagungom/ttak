@@ -15,10 +15,11 @@ self.onmessage = async (e) => {
     }
   } else if (m.type === 'frame' && core) {
     let r;
-    try { r = core.process(m.bitmap); } catch (err) { r = { sides: [null, null], error: String(err?.message || err) }; }
+    try { r = core.process(m.bitmap); if (r.mask) r.mask = await createImageBitmap(r.mask); } catch (err) { r = { sides: [null, null], error: String(err?.message || err) }; }
     try { m.bitmap.close(); } catch { /* noop */ }
     const transfer = [];
     for (const s of r.sides || []) if (s) transfer.push(s.buffer);
+    if (r.mask) transfer.push(r.mask);
     self.postMessage({ type: 'result', id: m.id, ...r }, transfer);
   }
 };
