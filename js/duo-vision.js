@@ -133,6 +133,7 @@ export class DuoVision {
     return true;
   }
 
+  // fn(결과가 온 시각, 그 장면을 잡은 시각)
   onUpdate(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 
   _loop() {
@@ -189,7 +190,7 @@ export class DuoVision {
     this.ms = r.ms || 0;
     this._fpsN++;
     if (now - this._fpsT > 1000) { this.fps = this._fpsN * 1000 / (now - this._fpsT); this._fpsN = 0; this._fpsT = now; }
-    for (const fn of this.listeners) { try { fn(now); } catch (e) { console.warn(e); } }
+    for (const fn of this.listeners) { try { fn(now, fresh ? this.busySince : now - this.ms); } catch (e) { console.warn(e); } }
   }
 
   destroy() { this.stopCamera(); this._killWorker(); this.listeners.clear(); }

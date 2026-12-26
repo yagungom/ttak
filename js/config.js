@@ -71,15 +71,16 @@ export const RULES = Object.freeze({
   STRIKES: 3,              // 헛스윙 + 포수가 받은 공 합쳐서 3개면 아웃
   RESET_ON_HIT: false,     // false = 안타를 쳐도 스트라이크 그대로 (스트라이크 3개 될 때까지 계속 침) / true = 진짜 야구처럼 다음 타석
   OUTS: 3,                 // 아웃 3개면 공수교대
+  CAMERA_MAX_PITCH: 12,    // 📺 카메라: 3아웃 전이라도 공을 이만큼 던지면 공수교대 (잘 맞혀서 한 회가 끝없이 길어지지 않게). 0 = 제한 없음
   COUNTDOWN_SEC: 3,
-  WINDUP_HINT_SEC: 9,      // 투수가 이 시간 동안 안 던지면 안내
-  WINDUP_AUTO_SEC: 16,     //            이 시간이 지나면 자동으로 살살 던짐
+  WINDUP_HINT_SEC: 7,      // 투수가 이 시간 동안 안 던지면 안내
+  WINDUP_AUTO_SEC: 12,     //            이 시간이 지나면 자동으로 살살 던짐
   CALL_PAUSE_SEC: 1.5,     // 스트라이크·아웃 판정 뒤 다음 공까지
   HIT_PAUSE_SEC: 2.3,      // 공이 떨어진 뒤 다음 타자까지
   CHANGE_SEC: 2.6,         // 공수교대 안내 시간
   ABSENT_PAUSE_MS: 2000,   // 선수가 이 시간 동안 안 보이면 자동 일시정지
   RETURN_MS: 700,          // 다시 보이고 이만큼 지나면 이어서
-  CAMERA_LAG: 0.05,        // 카메라가 찍고 인식이 시작되기까지(초) — 인식 시간은 따로 재서 더함
+  CAMERA_LAG: 0.05,        // 카메라가 찍고 인식이 시작되기까지(초). 동작 시각은 '인식을 시작한 순간' 기준이라 인식이 느려도 안 밀림
   TOUCH_LAG: 0.03,         // 📱 손가락 터치 지연(초)
   HIT_STOP: [0.05, 0.14],  // 맞는 순간 멈칫하는 시간(초): 약하게 ~ 세게 → 타격감
   SHAKE: [4, 18],          // 맞는 순간 화면 흔들림(px)
@@ -88,6 +89,30 @@ export const RULES = Object.freeze({
   TOUCH_TAP_POWER: 0.62,   //    톡 치면 이 세기, 옆으로 휙 쓸면 더 세게
   TOUCH_SWIPE: [600, 4200], //   휙 쓰는 속도(px/s) 보통 ~ 가장 셈
   TOUCH_SWIPE_MS: 90,      //    톡 누른 뒤 이 시간 동안 손가락 움직임으로 세기를 봄
+});
+
+// 📺 카메라 동작 알아보기 (길이 = 어깨 폭, 빠르기 = 어깨 폭/초)
+//  travel: 손이 이만큼은 움직여야 · within: 이 시간(ms) 안에 · speed: 이 빠르기 이상으로 · straight: 정해진 방향이 전체 움직임에서 차지하는 정도
+//  from:   던지기 = 어깨선에서 이만큼 아래까지는 '들어 올린 손'으로 봄(-는 어깨보다 위) / 휘두르기 = 몸 가운데에서 이만큼은 바깥에서 시작
+//  follow: 알아본 뒤 이 시간(ms) 더 따라가서 가장 빠른 순간·멈춘 높이를 찾음
+export const GESTURE = Object.freeze({
+  throw: {
+    adult: { travel: 0.8, within: 450, speed: 3.6, straight: 0.55, from: 0.1, follow: 170 },
+    kid: { travel: 0.55, within: 500, speed: 2.4, straight: 0.4, from: 0.3, follow: 170 },
+  },
+  swing: {
+    adult: { travel: 0.8, within: 320, speed: 4.5, straight: 0.6, from: 0.3, follow: 80 },
+    kid: { travel: 0.55, within: 380, speed: 2.8, straight: 0.45, from: 0.2, follow: 80 },
+  },
+});
+
+// 📺 카메라로 칠 때 봐주기 (TV 미러링은 화면이 얼마나 늦는지 집마다 달라서 폰 모드보다 넉넉하게)
+export const CAMERA_BAT = Object.freeze({
+  slow: 1.15,                                       // 공이 날아오는 시간을 이만큼 늘림
+  window: { adult: [0.24, 0.20], kid: [0.42, 0.36] }, // 맞는 시간(초): 일찍 · 늦게. 빠른 공이라도 이보다 좁아지지 않음
+  practice: { adult: 0.2, kid: 0 },                 // 맞는 시간보다 이만큼(초) 넘게 일찍 움직인 건 '방망이 준비'로 보고 헛스윙으로 안 침
+  heightK: 0.5,                                     // 손 높이가 공과 달라도 뜬공·땅볼이 될 뿐 헛스윙은 아님
+  learn: { max: 0.3, min: -0.1, keep: 8 },          // 늘 늦거나 빠르면 그만큼 판정을 옮겨 줌 (최근 스윙 keep번의 가운데 값)
 });
 
 // 화면 지연 보정 (설정에서 고름): TV가 늦게 보이면 사람이 그만큼 늦게 휘두르니까 판정을 늦춰 줌

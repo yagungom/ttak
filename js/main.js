@@ -20,7 +20,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 // ── 설정 (이 기기에만 저장) ──
 const DEFAULTS = {
   play: 'camera', names: ['', ''], types: ['adult', 'kid'], innings: RULES.DEFAULT_INNINGS, team: '',
-  facing: 'environment', cameraId: '', mirror: true, sfx: true, bgm: true, quality: 'high', debug: false, lag: 'normal',
+  facing: 'environment', cameraId: '', mirror: true, sfx: true, bgm: true, quality: 'high', debug: false, lag: 'normal', lagLearned: 0,
 };
 const settings = { ...DEFAULTS, ...store.get('ttak.settings.v1', {}) };
 if (!Array.isArray(settings.names) || settings.names.length !== 2) settings.names = ['', ''];
@@ -34,7 +34,7 @@ const saveSettings = () => store.set('ttak.settings.v1', settings);
 const applySettings = () => {
   sound.sfxOn = settings.sfx; sound.bgmOn = settings.bgm;
   engine.debug = settings.debug || params.has('debug');
-  engine.setDisplayLag(DISPLAY_LAG[settings.lag].sec);
+  engine.setDisplayLag(DISPLAY_LAG[settings.lag].sec); engine.setLagLearned(settings.lagLearned);
   if (vision) vision.mirror = settings.mirror;
 };
 
@@ -280,6 +280,7 @@ engine.on('over', (r) => {
   setTimeout(() => { if (engine.state === 'over') show('result'); }, 900);
 });
 engine.on('retry', () => show('play'));
+engine.on('lag', (sec) => { settings.lagLearned = Math.round(sec * 1000) / 1000; saveSettings(); }); // 늦는 정도를 이 기기에 기억
 
 $('#btn-retry').addEventListener('click', () => { sound.unlock(); engine.startCountdown(); });
 $('#btn-home').addEventListener('click', () => goTitle());
@@ -377,7 +378,7 @@ $('#set-mirror').addEventListener('change', (e) => { settings.mirror = e.target.
 $('#set-sfx').addEventListener('change', (e) => { settings.sfx = e.target.checked; saveSettings(); applySettings(); });
 $('#set-bgm').addEventListener('change', (e) => { settings.bgm = e.target.checked; saveSettings(); applySettings(); });
 $('#set-debug').addEventListener('change', (e) => { settings.debug = e.target.checked; saveSettings(); applySettings(); });
-lagSel.addEventListener('change', (e) => { settings.lag = e.target.value; saveSettings(); applySettings(); });
+lagSel.addEventListener('change', (e) => { settings.lag = e.target.value; settings.lagLearned = 0; saveSettings(); applySettings(); });
 qSel.addEventListener('change', (e) => {
   settings.quality = e.target.value; saveSettings();
   if (vision) { vision.stopCamera(); vision.setQuality(settings.quality); }

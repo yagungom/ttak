@@ -1,14 +1,16 @@
 // 딱! 홈런 — 게임 엔진 (규칙·던지기·치기·비거리·컴퓨터 선수·화면 그리기)
 //
 //  화면 = 포수 자리에서 본 야구장. 투수는 화면 안쪽 마운드, 타자는 홈플레이트 왼쪽
-//  · 📺 카메라 모드: 화면 왼쪽 반에 한 명, 오른쪽 반에 한 명. 사람마다 '한 손'만 봄 (대기실에서 공을 톡 친 손)
+//  · 📺 카메라 모드: 화면 왼쪽 반에 한 명, 오른쪽 반에 한 명. 어느 손으로 던지고 쳐도 됨 (두 손으로 휘둘러도 됨)
 //      던질 때: 팔 휘두르는 속도 = 구속, 휘두르는 방향·손 높이 = 공이 들어오는 곳 (무조건 스트라이크존 안)
 //      칠 때:   휘두르는 속도 = 힘, 공이 올 때 맞춘 타이밍 = 방향(빠르면 당겨치기), 손 높이 = 뜬공/땅볼
+//               공이 멀 때 방망이를 드는 준비 동작은 헛스윙으로 안 침. 늘 늦거나 빠르면 판정이 그 사람에게 맞춰짐
 //  · 📱 폰 모드: 던질 곳을 누르고 아래로 휙 → 던지기, 공이 오면 톡(옆으로 휙 = 세게) → 치기. 혼자면 상대는 컴퓨터
 //  · 규칙: 수비 없음, 친 공은 무조건 페어 지역 안, 날아간 거리(m)가 그대로 점수
 //          헛스윙 + 포수가 받은 공 합쳐 3개 = 아웃 (안타를 쳐도 스트라이크는 그대로), 3아웃 = 공수교대,
 //          정한 회까지 하고 거리 합계로 승부
-import { SCREEN, FIELD, LEVELS, RULES, SIDE_COLORS, SIDE_LABELS, DISPLAY_LAG } from './config.js';
+import { SCREEN, FIELD, LEVELS, RULES, SIDE_COLORS, SIDE_LABELS, DISPLAY_LAG, CAMERA_BAT } from './config.js';
+import { ArmReader } from './gesture.js';
 import { Cam3, drawField, drawBall, drawBall3, drawZone, zoneRect, drawPitcher, drawBatter, drawMitt, drawSprite, drawMittArt, groundRing, fenceAt, text, rrect, INK, FONT } from './view3d.js';
 import { ART, POSE, BPOSE, sheetFor, loadArt } from './art.js';
 
@@ -48,7 +50,7 @@ function mkPlayer(side) {
     score: 0, hits: 0, hrs: 0, longest: 0, ks: 0,
     seenAt: -1e9, present: false,
     body: { ok: false, x: side ? 960 : 320, shY: 300, hipY: 470, headY: 220, scale: 120 },
-    hands: [mkHand(), mkHand()], hand: null, armSide: 1, cap: null,
+    hands: [mkHand(), mkHand()], hand: null, armSide: 1, arms: new ArmReader(), early: [], lagFix: 0,
     ready: false, readyHitT: -9, readyPos: null,
   };
 }
@@ -63,7 +65,7 @@ export class BaseballEngine {
     this.input = null; this._unsub = null; this.touchMode = false;
     this.players = [mkPlayer(0), mkPlayer(1)];
     this.innings = RULES.DEFAULT_INNINGS;
-    this.game = { inning: 1, half: 0, outs: 0, strikes: 0, atBat: 1 };
+    this.game = { inning: 1, half: 0, outs: 0, strikes: 0, atBat: 1, pitches: 0 };
     this.state = 'idle'; this.stateT = 0; this.time = 0;
     this.frozen = null; this.freezeT = 0; this.backAt = 0; this.missing = [];
     this.pitch = null; this.hit = null; this.ball = { mode: 'none', x: 0, y: 0, z: 0, rot: 0, vx: 0, vy: 0, vz: 0 };
@@ -73,7 +75,7 @@ export class BaseballEngine {
     this.aim = null; this.tSwing = null; this.cpuWind = 1.5;
     this.fx = []; this.pops = []; this.banner = null; this.hint = null;
     this.hitStop = 0; this.shake = 0; this.flash = 0;
-    this.demo = false; this.debug = false; this.lagDisplay = DISPLAY_LAG.normal.sec;
+    this.demo = false; this.debug = false; this.lagDisplay = DISPLAY_LAG.normal.sec; this.lagLearned = 0;
     this.lastSwing = null;
     this.fps = 60; this._fpsN = 0; this._fpsT = performance.now();
     this._last = performance.now(); this._acc = 0;
@@ -109,25 +111,32 @@ export class BaseballEngine {
       p.name = cfg.name || (s ? '2P' : '1P');
       p.type = LEVELS[cfg.type] ? cfg.type : 'adult';
       p.cpu = p.type === 'cpu';
-      p.body.ok = false; p.seenAt = -1e9; p.hand = p.cpu ? 1 : null; p.cap = null;
+      p.body.ok = false; p.seenAt = -1e9; p.hand = p.cpu ? 1 : null; p.arms.reset(); p.early = []; p.lagFix = this.lagLearned;
       for (const h of p.hands) { h.on = false; h.hist = []; h.fx.reset(); h.fy.reset(); h.act = 0; }
     });
   }
   setInnings(n) { this.innings = RULES.INNINGS.includes(n) ? n : RULES.DEFAULT_INNINGS; }
   setDisplayLag(sec) { this.lagDisplay = clamp(Number(sec) || 0, 0, 0.4); }
+  // 지난번에 배운 '늦는 정도'에서 시작 (타이밍 보정을 바꾸면 0부터 다시)
+  setLagLearned(sec) {
+    this.lagLearned = clamp(Number(sec) || 0, CAMERA_BAT.learn.min, CAMERA_BAT.learn.max);
+    for (const p of this.players) { p.early = []; p.lagFix = this.lagLearned; }
+  }
   setInput(vision) {
     this._unsub?.(); this._unsub = null;
     this.input = vision || null;
-    if (vision) this._unsub = vision.onUpdate((now) => this._onPose(now));
+    if (vision) this._unsub = vision.onUpdate((now, shot) => this._onPose(now, shot));
   }
   get batSide() { return this.game.half; }       // 초 = 왼쪽(1P) 공격, 말 = 오른쪽(2P) 공격
   get pitSide() { return 1 - this.game.half; }
   _isTouch(p) { return this.touchMode && !p.cpu; }
   _humans() { return this.players.filter((p) => !p.cpu); }
 
-  // 판정 지연: 사람 입력이 게임에 닿기까지(카메라·인식 또는 터치) + 화면이 늦게 보이는 만큼
-  _lagIn(p) { return p.cpu ? 0 : this.touchMode ? RULES.TOUCH_LAG : RULES.CAMERA_LAG + (this.input?.ms || 30) / 1000; }
-  _lagDisp(p) { return p.cpu ? 0 : this.touchMode ? 0.015 : this.lagDisplay; }
+  _isCam(p) { return !p.cpu && !this.touchMode && !!this.input; }
+
+  // 판정 지연: 사람 입력이 게임에 닿기까지(카메라 또는 터치) + 화면이 늦게 보이는 만큼
+  _lagIn(p) { return p.cpu ? 0 : this.touchMode ? RULES.TOUCH_LAG : RULES.CAMERA_LAG; }
+  _lagDisp(p) { return p.cpu ? 0 : this.touchMode ? 0.015 : this.lagDisplay + p.lagFix; }
 
   // ── 📱 폰 모드: 손가락(PC는 마우스) ──
   //  두 사람 → 화면 왼쪽 반 = 왼쪽 선수, 오른쪽 반 = 오른쪽 선수 / 한 사람 + 컴퓨터 → 화면 어디든
@@ -234,19 +243,21 @@ export class BaseballEngine {
   }
 
   // ── 자세 인식 결과 → 몸·손 → 던지기/치기 ──
-  _onPose(now) {
+  //  now = 결과가 온 시각, shot = 그 장면을 찍은 시각(동작 빠르기·타이밍은 이걸로 → 인식이 느려도 정확)
+  _onPose(now, shot = now) {
     const L = this.input?.sides;
     for (const p of this.players) {
       if (p.cpu || this._isTouch(p)) continue;
       const a = L?.[p.side];
       if (!a) {
-        for (const h of p.hands) if (h.on && now - h.t > 250) { h.on = false; h.hist = []; h.fx.reset(); h.fy.reset(); }
+        for (const h of p.hands) if (h.on && shot - h.t > 250) { h.on = false; h.hist = []; h.fx.reset(); h.fy.reset(); }
+        this._gestures(p, now, shot);
         continue;
       }
       p.seenAt = now;
       this._updateBody(p, a);
-      this._updateHands(p, a, now);
-      this._gestures(p, now);
+      this._updateHands(p, a, shot);
+      this._gestures(p, now, shot);
     }
   }
 
@@ -271,7 +282,7 @@ export class BaseballEngine {
     for (let hi = 0; hi < 2; hi++) {
       const [w, pk, ix, th] = HANDS[hi], h = p.hands[hi];
       const wx = X(w), wy = Y(w);
-      if (Math.max(V(w), V(ix)) < 0.35 || wx < -40 || wx > SCREEN.W + 40 || wy < -40 || wy > SCREEN.H + 40) {
+      if (Math.max(V(w), V(ix)) < 0.2 || wx < -40 || wx > SCREEN.W + 40 || wy < -40 || wy > SCREEN.H + 40) {
         if (h.on && now - h.t > 250) { h.on = false; h.hist = []; h.fx.reset(); h.fy.reset(); }
         continue;
       }
@@ -279,13 +290,14 @@ export class BaseballEngine {
       const px = wx + (kx - wx) * 0.8, py = wy + (ky - wy) * 0.8; // 손바닥 가운데쯤
       const dt = (now - h.t) / 1000;
       // 인식이 순간 튀면(사람 손으로 불가능한 속도) 기록을 지우고 새로 시작 → 엉뚱한 던지기·스윙 방지
-      if (h.on && dt > 0 && Math.hypot(px - h.rx, py - h.ry) / dt / sc > 45) { h.hist = []; h.fx.reset(); h.fy.reset(); }
+      if (h.on && dt > 0 && Math.hypot(px - h.rx, py - h.ry) / dt / sc > 45) { h.hist = []; h.fx.reset(); h.fy.reset(); p.arms.clearHand(hi); }
       if (h.on && dt > 0.012 && dt < 0.3 && h.hist.length) {
         const vx = (px - h.rx) / dt, vy = (py - h.ry) / dt;
         h.vx = vx; h.vy = vy; h.sp = Math.hypot(vx, vy) / sc;
       } else { h.vx = h.vy = 0; h.sp = 0; }
       h.rx = px; h.ry = py; h.t = now; h.on = true;
       h.hist.push({ t: now, x: px, y: py }); while (h.hist.length && now - h.hist[0].t > 600) h.hist.shift();
+      p.arms.add(hi, now, px, py, p.body);
       h.x = h.fx.filter(px, t); h.y = h.fy.filter(py, t);
       h.act = h.act * 0.85 + h.sp * sc * 0.15;
     }
@@ -303,51 +315,26 @@ export class BaseballEngine {
     return clamp(ZONE.top - rel * (ZONE.top - ZONE.bottom), 0.15, 1.55);
   }
 
-  // 던지기·스윙 알아보기 (사람마다 정한 한 손만)
-  //  · 던지기: 손을 머리(어깨) 위로 들었다가 → 앞·아래로 빠르게 내려오는 동작만 (위로 올리는·옆으로 흔드는 동작은 무시)
-  //  · 스윙:   몸 바깥쪽에 있던 손이 → 몸 가운데 쪽으로 옆으로 빠르게 들어오는 동작만 (손을 뒤로 빼는 준비 동작은 무시)
-  _gestures(p, now) {
-    if (p.hand == null || this.frozen) { p.cap = null; return; }
-    const h = p.hands[p.hand], lv = LEVELS[p.type], b = p.body, kid = p.type === 'kid';
-    if (!h.on) return;
-    // 손이 어깨선보다 위에 있었던 마지막 시각 (던질 준비)
-    if (h.ry < b.shY - b.scale * (kid ? 0.0 : 0.12)) p.raisedAt = now;
+  // 던지기·스윙 알아보기 (어느 손이든, js/gesture.js)
+  //  · 던지기: 어깨 위로 든 손이 → 앞·아래로 빠르게 내려오는 동작만 (위로 올리는·옆으로 흔드는 동작은 무시)
+  //  · 스윙:   몸 바깥쪽에 있던 손이 → 몸 가운데 쪽으로 옆으로 빠르게 들어오는 동작만
+  _gestures(p, now, shot) {
+    if (this.frozen) { p.arms.reset(); return; }
+    const kid = p.type === 'kid', b = p.body;
+    // 손이 어깨선보다 위에 있었던 마지막 시각 (던질 준비 → 작은 창에 초록색)
+    p.hands.forEach((h, hi) => { if (h.on && h.t === shot && h.ry < b.shY - b.scale * (kid ? 0 : 0.1)) { p.raisedAt = now; p.raisedHand = hi; } });
     const throwing = p.side === this.pitSide && this.state === 'windup' && this.stateT > 0.7;
     const batting = p.side === this.batSide && this.state === 'pitch' && this.pitch && !this.pitch.swung;
-    if (!throwing && !batting) { p.cap = null; return; }
-    const v = Math.hypot(h.vx, h.vy) || 1;
-    let cap = p.cap;
-    if (!cap) {
-      const prev = h.hist[h.hist.length - 2] || { x: h.rx, y: h.ry };
-      if (throwing) {
-        const raised = now - (p.raisedAt ?? -1e9) < (kid ? 1600 : 1200);
-        const down = h.vy > (kid ? 0.4 : 0.55) * v;                       // 위에서 아래로
-        const high = prev.y < b.shY + b.scale * (kid ? 0.6 : 0.4);        // 내려오기 시작한 곳이 어깨 근처보다 위
-        if (h.sp > lv.throwMin && raised && down && high) cap = { kind: 'throw' };
-      } else {
-        const ox = prev.x - b.x;                                          // 시작할 때 손이 몸 가운데에서 떨어진 정도
-        const side = Math.abs(h.vx) > (kid ? 0.45 : 0.6) * v;             // 옆으로 휘두름
-        const inward = Math.sign(h.vx) === -Math.sign(ox);                // 바깥 → 안쪽
-        const outside = Math.abs(ox) > b.scale * (kid ? 0.25 : 0.35);     // 몸 바깥쪽에서 시작
-        if (h.sp > lv.swingMin && side && inward && outside) cap = { kind: 'swing' };
-      }
-      if (cap) {
-        Object.assign(cap, { t0: now, peak: h.sp, peakT: now, pts: [{ x: prev.x, y: prev.y }, { x: h.rx, y: h.ry }] });
-        p.cap = cap;
-      }
-      return;
-    }
-    cap.pts.push({ x: h.rx, y: h.ry });
-    if (h.sp > cap.peak) { cap.peak = h.sp; cap.peakT = now; }
-    const limit = cap.kind === 'throw' ? 170 : 90;
-    const stopped = cap.kind === 'throw' ? h.vy < 0 : false;             // 던지는 팔이 내려가다 멈추면 끝
-    if (now - cap.t0 >= limit || h.sp < cap.peak * 0.45 || stopped) {
-      p.cap = null;
-      if (cap.kind === 'throw') this._camThrow(p, cap);
-      else {
-        const ys = cap.pts.map((q) => q.y).sort((x, y) => x - y), ym = ys[Math.floor(ys.length / 2)];
-        this._swing(p.side, { tDetect: cap.peakT, power: clamp((cap.peak - lv.swingMin) / (lv.swingMax - lv.swingMin), 0, 1), batH: this._handBatH(p, ym) });
-      }
+    if (!throwing && !batting) { p.arms.cap = null; return; }
+    const g = p.arms.read(throwing ? 'throw' : 'swing', kid) || p.arms.flush(shot);
+    if (!g) return;
+    if (g.kind === 'throw') {
+      p.hand = g.hand;
+      if (b.sh) p.armSide = b.sh[g.hand][0] >= b.x ? 1 : -1;
+      this._camThrow(p, g);
+    } else {
+      const lv = LEVELS[p.type], ys = g.pts.map((q) => q.y).sort((x, y) => x - y), ym = ys[Math.floor(ys.length / 2)];
+      this._swing(p.side, { tDetect: g.t, power: clamp((g.peak - lv.swingMin) / (lv.swingMax - lv.swingMin), 0, 1), batH: this._handBatH(p, ym) });
     }
   }
 
@@ -395,21 +382,23 @@ export class BaseballEngine {
 
   _startMatch() {
     for (const p of this.players) {
-      Object.assign(p, { score: 0, hits: 0, hrs: 0, longest: 0, ks: 0, cap: null, log: [] });
+      Object.assign(p, { score: 0, hits: 0, hrs: 0, longest: 0, ks: 0, log: [] });
+      p.arms.reset();
       if (p.hand == null) this._pickHand(p);
     }
-    this.game = { inning: 1, half: 0, outs: 0, strikes: 0, atBat: 1 };
+    this.game = { inning: 1, half: 0, outs: 0, strikes: 0, atBat: 1, pitches: 0 };
     this.emit('start');
     this._halfBanner();
     this._newPitch();
   }
 
-  // '바로 시작'처럼 손을 안 고르고 시작하면: 많이 움직인 손 → 오른손
+  // '바로 시작'처럼 손을 안 고르고 시작하면: 많이 움직인 손 → 오른손 (거울 화면에서는 오른손이 왼손 자리로 인식됨)
   _pickHand(p) {
     if (p.cpu) { p.hand = 1; return; }
     const [a, b] = p.hands;
     if (a.on !== b.on) p.hand = a.on ? 0 : 1;
-    else p.hand = a.act > b.act * 1.3 ? 0 : 1;
+    else if (Math.max(a.act, b.act) > Math.min(a.act, b.act) * 1.3) p.hand = a.act > b.act ? 0 : 1;
+    else p.hand = this.input?.mirror === false ? 1 : 0;
   }
 
   pause() { if (this.active && !this.frozen) { this.frozen = 'manual'; this.freezeT = 0; this._onFreeze(); } }
@@ -428,7 +417,7 @@ export class BaseballEngine {
     this.pitch = null; this.hit = null; this.aim = null; this.tSwing = null;
     this.ball.mode = 'hold';
     this.swingT = -1; this.pAnim.throwT = -1; this.pAnim.ball = true;
-    for (const p of this.players) p.cap = null;
+    for (const p of this.players) p.arms.cap = null;
     if (this.camMode !== 'pitch') this.camMode = 'back';
     const P = this.players[this.pitSide], B = this.players[this.batSide];
     this.cpuWind = rand(1.2, 2.2) + (B.type === 'kid' ? 0.6 : 0) + (this.demo ? -0.3 : 0);
@@ -448,7 +437,7 @@ export class BaseballEngine {
     const tx = ax * (ZONE.halfW - FIELD.BALL_R * 1.3), ty = ZONE_MID + ay * (ZONE_HH - FIELD.BALL_R * 1.3);
     // 구속은 던진 사람 기준, 날아오는 시간은 그 구속을 치는 사람 기준으로 (아이에겐 같은 구속도 느리게)
     const kmh = Math.round(lerp(lvP.kmh[0], lvP.kmh[1], pe));
-    const T = lerp(lvB.flight[0], lvB.flight[1], clamp((kmh - 60) / 90, 0, 1));
+    const T = lerp(lvB.flight[0], lvB.flight[1], clamp((kmh - 60) / 90, 0, 1)) * (this._isCam(B) ? CAMERA_BAT.slow : 1);
     const [rx, ry, rz] = FIELD.RELEASE, x0 = rx * (P.cpu || this._isTouch(P) ? 1 : P.armSide);
     const gy = 3.2 / T; // 보기 좋게 살짝 떨어지는 공 (느린 공도 무지개처럼 뜨지 않게)
     const now = performance.now();
@@ -458,6 +447,7 @@ export class BaseballEngine {
       tRel: now, tArr: now + T * 1000, swung: false, resolved: false, caught: false, miss: null, cpuSwing: null,
     };
     this.ball.mode = 'pitch'; this.ball.x = x0; this.ball.y = ry; this.ball.z = rz;
+    this.game.pitches++;
     this.pAnim.throwT = 0; this.pAnim.ball = false;
     this.lastSwing = null;
     this.snd('throwBall', pe);
@@ -479,17 +469,22 @@ export class BaseballEngine {
   _swing(side, { tDetect, power, batH }) {
     const pt = this.pitch;
     if (this.state !== 'pitch' || !pt || pt.swung || pt.resolved || side !== this.batSide || this.frozen) return;
-    pt.swung = true;
-    const B = this.players[side], lv = LEVELS[B.type];
+    const B = this.players[side], lv = LEVELS[B.type], cam = this._isCam(B);
     const tEff = tDetect - (this._lagIn(B) + this._lagDisp(B)) * 1000;
     const e = (pt.tArr - tEff) / 1000;                          // + 빨리 휘두름, - 늦게 휘두름
+    const [early, late] = this._window(B, pt);
+    if (cam && e > early + CAMERA_BAT.practice[B.type]) {         // 공이 아직 멂: 방망이를 드는 준비 동작 → 헛스윙으로 안 치고 다시 기다림
+      if (B.type === 'kid' && e < early + 0.5) this._pop('조금만 기다려요!', this.W / 2, this.H * 0.4, '#fff', 34 * this.ui);
+      return;
+    }
+    pt.swung = true;
+    if (cam) this._learnLag(B, e);
     this.batH[side] = batH;
-    const d = (pt.ty - batH) / ZONE_HH, dk = d * lv.heightK;      // + 배트가 공보다 아래
-    const [early, late] = this._window(lv, pt);
+    const d = (pt.ty - batH) / ZONE_HH, dk = d * lv.heightK * (cam ? CAMERA_BAT.heightK : 1); // + 배트가 공보다 아래
     this.lastSwing = { e, d, power, early, late };
     if (e > early) pt.miss = 'early';
     else if (e < -late) pt.miss = 'late';
-    else if (Math.abs(dk) > lv.heightMiss) pt.miss = dk > 0 ? 'under' : 'over';
+    else if (!cam && Math.abs(dk) > lv.heightMiss) pt.miss = dk > 0 ? 'under' : 'over';
     if (pt.miss) {
       this.swingT = SWING_ANIM * 0.25;
       this.snd('whoosh', power);
@@ -502,13 +497,25 @@ export class BaseballEngine {
     this._contact(side, e, power, dk);
   }
 
+  // 늘 늦게(또는 일찍) 휘두르면 그만큼 판정을 옮김: TV가 늦게 보이는 정도가 집마다 다르고, 사람마다 버릇도 달라서
+  _learnLag(p, e) {
+    const L = CAMERA_BAT.learn;
+    p.early.push(e - p.lagFix); if (p.early.length > L.keep) p.early.shift();
+    const s = [...p.early].sort((a, b) => a - b), n = s.length, mid = (s[(n - 1) >> 1] + s[n >> 1]) / 2;
+    p.lagFix = clamp((this.lagLearned * 2 - mid * n) / (n + 2), L.min, L.max);   // 처음 몇 번은 조금씩만
+  }
+
+  // 맞는 시간 창(초): 공이 홈 앞뒤 early/late 미터를 지나는 시간 → 빠른 공일수록 좁음 (카메라는 아주 좁아지지 않게)
+  _window(B, pt) {
+    const lv = LEVELS[B.type], v = FIELD.RELEASE[2] / pt.T, w = this._isCam(B) ? CAMERA_BAT.window[B.type] : [0, 0];
+    return [Math.max(lv.early / v, w[0]), Math.max(lv.late / v, w[1])];
+  }
+
   // 맞았다! 타이밍·힘·높이 → 맞은 공 속도·각도·방향 → 비거리
-  // 맞는 시간 창(초): 공이 홈 앞뒤 early/late 미터를 지나는 시간 → 빠른 공일수록 좁음
-  _window(lv, pt) { const v = FIELD.RELEASE[2] / pt.T; return [lv.early / v, lv.late / v]; }
 
   _contact(side, e, power, dk) {
     const pt = this.pitch, B = this.players[side], lv = LEVELS[B.type], kid = B.type === 'kid';
-    const [early, late] = this._window(lv, pt);
+    const [early, late] = this._window(B, pt);
     const en = clamp(e / (e >= 0 ? early : late), -1, 1);
     const tq = 1 - (kid ? 0.45 : 0.62) * Math.pow(Math.abs(en), 1.6);
     let pf = kid ? (0.55 + 0.45 * power) * (0.55 + 0.45 * tq) : (0.42 + 0.58 * power) * tq;
@@ -627,12 +634,16 @@ export class BaseballEngine {
 
   _afterCall() {
     if (this.afterCall === 'change') this._changeSides();
-    else this._newPitch();
+    else this._nextPitch();
   }
+
+  // 이번 회에 남은 공 (📺 카메라만. 제한이 없으면 Infinity)
+  _pitchesLeft() { return this.input && !this.touchMode && !this.demo && RULES.CAMERA_MAX_PITCH ? RULES.CAMERA_MAX_PITCH - this.game.pitches : Infinity; }
+  _nextPitch() { if (this._pitchesLeft() <= 0) this._changeSides(); else this._newPitch(); }
 
   _changeSides() {
     const g = this.game;
-    g.outs = 0; g.strikes = 0; g.atBat = 1;
+    g.outs = 0; g.strikes = 0; g.atBat = 1; g.pitches = 0;
     if (g.half === 0) g.half = 1; else { g.half = 0; g.inning++; }
     if (g.inning > this.innings) { this._gameOver(); return; }
     this.ball.mode = 'none'; this.pitch = null;
@@ -648,6 +659,8 @@ export class BaseballEngine {
   _gameOver() {
     if (this.demo) { this._startMatch(); return; }
     this.ball.mode = 'none'; this.pitch = null;
+    const fix = this.players.filter((p) => p.early.length > 2).map((p) => p.lagFix);   // 배운 '늦는 정도'를 다음 판에도
+    if (fix.length) { this.lagLearned = fix.reduce((a, b) => a + b) / fix.length; this.emit('lag', this.lagLearned); }
     for (const p of this.players) { p.ready = p.cpu; p.readyHitT = -9; p.readyPos = null; }
     const [a, b] = this.players, w = a.score === b.score ? -1 : a.score > b.score ? 0 : 1;
     this.banner = { title: w < 0 ? '무승부!' : `${this.players[w].name} 승리!`, sub: `${a.score}m : ${b.score}m`, color: w < 0 ? '#1f7fe0' : this.players[w].color, t: 0, life: 3.2, big: true };
@@ -746,8 +759,8 @@ export class BaseballEngine {
     if (pt.resolved) return;
     if (pt.miss && pt.caught) { this._strike('swing'); return; }
     // 안 쳤으면: 늦게 휘두른 스윙이 들어올 시간까지 기다렸다가 스트라이크
-    const lv = LEVELS[B.type];
-    const wait = (B.cpu ? 0.02 : this._window(lv, pt)[1] + this._lagIn(B) + this._lagDisp(B) + (this.tSwing ? RULES.TOUCH_SWIPE_MS / 1000 : 0) + 0.02) * 1000;
+    const slow = this._isCam(B) ? (this.input.ms || 30) / 1000 + 0.12 : 0;   // 인식하고 동작이 끝난 걸 알기까지
+    const wait = (B.cpu ? 0.02 : this._window(B, pt)[1] + this._lagIn(B) + this._lagDisp(B) + slow + (this.tSwing ? RULES.TOUCH_SWIPE_MS / 1000 : 0) + 0.02) * 1000;
     if (!pt.swung && pt.caught && now > pt.tArr + wait) this._strike('look');
   }
 
@@ -769,7 +782,7 @@ export class BaseballEngine {
         if (r > fr) { b.x = Math.sin(th) * fr; b.z = Math.cos(th) * fr; b.vx *= -0.2; b.vz *= -0.2; }
         b.rot += dt * Math.hypot(b.vx, b.vz) * 2;
       }
-      if (h.landT > RULES.HIT_PAUSE_SEC) this._newPitch();
+      if (h.landT > RULES.HIT_PAUSE_SEC) this._nextPitch();
     }
   }
 
@@ -1093,7 +1106,7 @@ export class BaseballEngine {
       }
       for (let hi = 0; hi < 2; hi++) {
         const h = p.hands[hi];
-        if (!h.on || (p.ready && p.hand !== hi)) continue;
+        if (!h.on) continue;
         const k = 1 + Math.sin(this.time * 6) * 0.08;
         c.beginPath(); c.arc(h.x, h.y, 24 * k, 0, TAU); c.fillStyle = p.ready ? p.color : 'rgba(255,217,61,0.85)'; c.fill(); c.lineWidth = 4; c.strokeStyle = INK; c.stroke();
       }
@@ -1106,9 +1119,9 @@ export class BaseballEngine {
       const q = this._readyBallAt(p.side), pulse = 1 + Math.sin(this.time * 6) * 0.08;
       c.beginPath(); c.arc(q.x, q.y, 52 * pulse, 0, TAU); c.fillStyle = 'rgba(255,255,255,0.22)'; c.fill(); c.lineWidth = 4; c.strokeStyle = 'rgba(255,255,255,0.85)'; c.stroke();
       drawBall(c, q.x, q.y, 32, this.time * 2);
-      text(c, this.state === 'over' ? '한 판 더? 공을 톡!' : '던지고 칠 손으로 톡!', q.x, q.y + 78, { size: 28 });
+      text(c, this.state === 'over' ? '한 판 더? 공을 톡!' : '손으로 톡!', q.x, q.y + 78, { size: 28 });
     }
-    if (this.state === 'lobby') this._pill(c, '양쪽에 한 명씩! 공을 톡 친 손 하나로 던지고 쳐요', W / 2, 44, 26);
+    if (this.state === 'lobby') this._pill(c, '양쪽에 한 명씩! 어느 손으로 던지고 쳐도 돼요', W / 2, 44, 26);
   }
 
   _drawTouchReady(c) {
@@ -1136,15 +1149,15 @@ export class BaseballEngine {
       rrect(c, x, y, w, h, 16); c.clip();
       if (!this.input.drawHalf(c, p.side, x, y, w, h)) { c.fillStyle = '#173f9c'; c.fillRect(x, y, w, h); }
       if (!p.present) { c.fillStyle = 'rgba(10,30,84,0.6)'; c.fillRect(x, y, w, h); text(c, '안 보여요', x + w / 2, y + h / 2, { size: 30 }); }
-      // 던지고 치는 손
-      const hd = p.hand != null ? p.hands[p.hand] : null;
-      if (hd?.on && p.present) {
+      // 두 손 (어느 손으로 해도 됨)
+      for (const [hi, hd] of p.hands.entries()) {
+        if (!hd.on || !p.present) continue;
         const sx = (v) => x + (v - p.side * W / 2) / (SCREEN.W / 2) * w, sy = (v) => y + v / SCREEN.H * h;
         const hs = hd.hist.slice(-8);
         c.lineCap = 'round';
         for (let i = 1; i < hs.length; i++) { c.strokeStyle = `rgba(255,217,61,${i / hs.length * 0.8})`; c.lineWidth = 6 * i / hs.length + 1; c.beginPath(); c.moveTo(sx(hs[i - 1].x), sy(hs[i - 1].y)); c.lineTo(sx(hs[i].x), sy(hs[i].y)); c.stroke(); }
         // 투수가 손을 머리 위로 들면 초록색 = 던질 준비 OK
-        const ready = role === 'pit' && this.state === 'windup' && performance.now() - (p.raisedAt ?? -1e9) < 1200;
+        const ready = role === 'pit' && this.state === 'windup' && p.raisedHand === hi && performance.now() - (p.raisedAt ?? -1e9) < 1200;
         c.beginPath(); c.arc(sx(hd.x), sy(hd.y), ready ? 14 : 11, 0, TAU); c.fillStyle = ready ? '#3ecf6b' : '#ffd93d'; c.fill(); c.lineWidth = 3; c.strokeStyle = INK; c.stroke();
         if (ready) text(c, '준비 OK', x + w / 2, y + 22, { size: 20, color: '#3ecf6b', sw: 5 });
       }
@@ -1195,12 +1208,14 @@ export class BaseballEngine {
     let msg = '';
     if (this.state === 'windup' && !P.cpu) {
       if (this._isTouch(P)) msg = this._humans().length > 1 ? `${P.name}: 던질 곳 판을 누르고 휙 쓸어요!` : `던질 곳을 누르고 휙 쓸어요! (빠를수록 빠른 공)`;
-      else msg = performance.now() - (P.raisedAt ?? -1e9) < 1200 ? `${P.name}: 좋아요! 이제 앞으로 휙 내리면서 던져요!` : `${P.name}: 공 든 손을 머리 위로 들었다가 앞으로 휙!`;
+      else msg = performance.now() - (P.raisedAt ?? -1e9) < 1200 ? `${P.name}: 좋아요! 이제 앞으로 휙 내리면서 던져요!` : `${P.name}: 손을 머리 위로 들었다가 앞으로 휙!`;
+      const left = this._pitchesLeft();
+      if (left <= 3 && this.stateT < 2.2) msg = left === 1 ? '이번 회 마지막 공!' : `이번 회 공 ${left}개 남았어요`;
       if (this.stateT > RULES.WINDUP_HINT_SEC) msg = `${Math.ceil(RULES.WINDUP_AUTO_SEC - this.stateT)}초 뒤에 자동으로 살살 던져요`;
     } else if (this.state === 'windup' && P.cpu && !B.cpu) msg = `${B.name} 준비! 컴퓨터가 던져요`;
     else if (this.state === 'pitch' && !B.cpu && !this.pitch?.swung) {
       if (this._isTouch(B)) msg = this._humans().length > 1 ? `${B.name}: 공이 오면 내 쪽 화면을 톡! (옆으로 휙 = 세게)` : '공이 오면 공 높이를 톡! (옆으로 휙 쓸면 세게)';
-      else msg = LEVELS[B.type].assist ? `${B.name}: 공이 동그라미에 들어올 때 바깥에서 안쪽으로 휙!` : `${B.name}: 손을 몸 바깥에 두고, 공이 오면 안쪽으로 휙!`;
+      else msg = LEVELS[B.type].assist ? `${B.name}: 동그라미가 작아지면 옆에서 안쪽으로 휙!` : `${B.name}: 손을 몸 옆에 두고, 공이 오면 안쪽으로 휙!`;
     }
     const hudB = 10 * ui + 96 * ui;
     if (msg) this._pill(c, msg, this.W / 2, hudB + 34 * ui, 24 * ui);
@@ -1288,7 +1303,7 @@ export class BaseballEngine {
       `화면 ${this.fps.toFixed(0)}fps · 상태 ${this.state}${this.frozen ? `(${this.frozen})` : ''} · ${this.W}×${this.H}`,
       v ? `인식 ${v.fps.toFixed(0)}fps · ${v.ms.toFixed(0)}ms · ${v.delegate} · ${v.threaded ? '워커' : '메인'} · ${v.FW}×${v.FH}` : (this.touchMode ? '폰 모드' : '카메라 없음'),
       `손 속도(어깨폭/초): ${this.players.map((p) => `${p.name}=${p.hand != null ? p.hands[p.hand].sp.toFixed(1) : '-'}`).join(' ')}`,
-      ls ? `마지막 스윙: 타이밍 ${ls.e >= 0 ? '+' : ''}${ls.e.toFixed(2)}초 (맞는 범위 -${ls.late.toFixed(2)}~+${ls.early.toFixed(2)}) · 높이차 ${ls.d.toFixed(2)} · 힘 ${ls.power.toFixed(2)}` : '마지막 스윙: -',
+      ls ? `마지막 스윙: 타이밍 ${ls.e >= 0 ? '+' : ''}${ls.e.toFixed(2)}초 (맞는 범위 -${ls.late.toFixed(2)}~+${ls.early.toFixed(2)}) · 높이차 ${ls.d.toFixed(2)} · 힘 ${ls.power.toFixed(2)} · 맞춘 값 ${this.players.map((p) => p.lagFix.toFixed(2)).join('/')}` : '마지막 스윙: -',
     ];
     c.font = `700 16px ${FONT}`;
     rrect(c, 8, this.H - 120, 600, 108, 10); c.fillStyle = 'rgba(0,0,0,0.6)'; c.fill();
