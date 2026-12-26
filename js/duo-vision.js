@@ -86,7 +86,7 @@ export class DuoVision {
     try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput' && d.deviceId); } catch { return []; }
   }
 
-  async startCamera({ deviceId = null, facing = 'environment' } = {}) {
+  async startCamera({ deviceId = null, facing = 'user' } = {}) {
     this.stopCamera();
     if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('no-camera-api'), { name: 'NotSupportedError' });
     const video = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
