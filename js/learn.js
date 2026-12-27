@@ -30,11 +30,11 @@ export function startLearn(G, opts) {
   const coach = G.coach = new Coach({
     ...opts, key: KEY, input: touch ? 'touch' : 'camera', here: () => who.present,
     steps: [
-      { id: touch ? 'throw-touch' : 'throw', say: touch ? '공을 누르고 아래로 휙 쓸어요!' : '손을 머리 위로 들었다가 던져요!', side: 'R', loop: touch ? 1.7 : 2,
+      { id: touch ? 'throw-touch' : 'throw', say: touch ? '던질 곳을 누르고 아래로 휙!' : '손을 머리 위로 들었다가 던져요!', side: 'R', loop: touch ? 1.7 : 2,
         enter() { who = first; half(1 - who.side); auto = false; thrown = 0; G._newPitch(); },
         kid: touch ? null : (q) => { const h = at(q, 0.1, [58, 40], 0.6, [40, -88], 1, [40, -88], 1.2, [82, 24], 1.6, [82, 24], 1.95, [58, 40]); return { [R(who) ? 'R' : 'L']: R(who) ? h : [-h[0], h[1]], lean: (R(who) ? 1 : -1) * at(q, 0.6, -0.08, 1.2, 0.14, 1.9, 0), shirt: who.color, face: q > 1 && q < 1.6 ? 'open' : 'smile', hold: q < 1.12 ? { [R(who) ? 'R' : 'L']: (c) => ball(c, 12, -4) } : {} }; },
         prop: (c, q) => { if (q > 1.12 && q < 1.7) ball(c, 145 + (R(who) ? 1 : -1) * (80 + (q - 1.12) * 260), 150 - (q - 1.12) * 30); },
-        finger: touch ? () => { const pad = G._aimPad(who.side), x = pad.cx / G.W; return { x, y: (pad.cy - pad.hh * 0.4) / G.H, x2: x, y2: (pad.cy + pad.hh * 1.6) / G.H }; } : null,
+        finger: touch ? () => { const pad = G._aimPad(who.side), x = pad.cx / G.W; return { x, y: (pad.cy - pad.hh * 0.8) / G.H, x2: x, y2: Math.min((pad.cy + pad.hh * 1.6) / G.H, 0.86) }; } : null,
         done: () => thrown > 0, help() { G._throw(who.side, { power: 0.3, lx: 0, ly: 0 }); }, hold: () => G.state === 'pitch' },
       { id: touch ? 'bat-touch' : 'bat', say: touch ? '공이 오면 톡 눌러요!' : '공이 오면 팔을 휙 휘둘러요!', side: 'L', enter: () => bat(last), kid: touch ? null : swing(false), prop: coming, finger: touch ? () => ({ ...spot(), press: near() }) : null, done: () => hits > 0, hold: flying },
       { id: touch ? 'homer-touch' : 'homer', say: touch ? '옆으로 휙 쓸면 더 멀리 가요!' : '더 세게 휘두르면 홈런!', side: 'L', enter: () => bat(first), kid: touch ? null : swing(true), prop: coming,
