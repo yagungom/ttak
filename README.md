@@ -153,3 +153,11 @@ vercel.json, _headers   보안 헤더
 - 처음 실행할 때 인식 엔진을 받느라 몇 초 걸리고, 이후엔 캐시됩니다.
 - 그림은 이 게임용으로 새로 그린 것(Codex), 소리는 코드로 직접 합성한 것이라 외부 저작물이 없어요.
 - 라이선스: MediaPipe 엔진·모델은 Apache-2.0. 출처는 `vendor/mediapipe/NOTICE.txt`·`models/NOTICE.txt`, 라이선스 전문은 같은 폴더의 `LICENSE.txt`.
+
+## 따라 하기
+
+처음 할 때 한 번, 진짜 놀이 전에 두세 동작을 직접 해 본다. 해낼 때까지 기다리고, 24초가 지나면 대신 해 주고 넘어간다. 연습한 것은 점수에 안 들어간다. [건너뛰기]도 있다. 카메라와 폰은 따로 기억한다. '하는 법'의 [따라 하기]를 누르면 다시 볼 수 있다.
+
+- `js/learn.js`: 이 게임에서 따라 할 동작과 말. 조작을 바꾸면 여기도 같이 고친다
+- `js/coach.js`·`css/coach.css`·`js/guide-kid.js`: 모든 무브잼 게임이 같이 쓰는 틀. 여기서 고치지 말고 appagames `tools/coach/` 에서 고친 뒤 `sync.mjs` 로 복사한다
+- `assets/voice/coach/`: 말소리(MeloTTS). 말을 고치면 appagames `tools/coach/voice.py` 로 다시 만든다
