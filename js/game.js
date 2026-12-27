@@ -371,8 +371,11 @@ export class BaseballEngine {
     this.emit('lobby');
   }
 
-  startCountdown() {
+  // 처음이면 경기 대신 따라 하기부터 (js/learn.js). 다 하면 startCountdown(true) 로 진짜 경기 시작
+  startCountdown(learned = false) {
     if (this.demo) return;
+    if (!learned && this._humans().length && this.wantLearn?.()) { this.frozen = null; this.banner = null; this.ball.mode = 'none'; this.camMode = 'pitch'; this._pitchCam(); this._setState('idle'); this.emit('learn'); return; }
+    this.lesson = null;
     this.frozen = null; this.banner = null; this.ball.mode = 'none'; this.cdShown = 0;
     this.camMode = 'pitch'; this._pitchCam();
     for (const p of this.players) p.score = 0;
@@ -437,7 +440,7 @@ export class BaseballEngine {
     const tx = ax * (ZONE.halfW - FIELD.BALL_R * 1.3), ty = ZONE_MID + ay * (ZONE_HH - FIELD.BALL_R * 1.3);
     // 구속은 던진 사람 기준, 날아오는 시간은 그 구속을 치는 사람 기준으로 (아이에겐 같은 구속도 느리게)
     const kmh = Math.round(lerp(lvP.kmh[0], lvP.kmh[1], pe));
-    const T = lerp(lvB.flight[0], lvB.flight[1], clamp((kmh - 60) / 90, 0, 1)) * (this._isCam(B) ? CAMERA_BAT.slow : 1);
+    const T = lerp(lvB.flight[0], lvB.flight[1], clamp((kmh - 60) / 90, 0, 1)) * (this.lesson ? 1.25 : 1) * (this._isCam(B) ? CAMERA_BAT.slow : 1);
     const [rx, ry, rz] = FIELD.RELEASE, x0 = rx * (P.cpu || this._isTouch(P) ? 1 : P.armSide);
     const gy = 3.2 / T; // 보기 좋게 살짝 떨어지는 공 (느린 공도 무지개처럼 뜨지 않게)
     const now = performance.now();
@@ -455,6 +458,7 @@ export class BaseballEngine {
     if (rp && !this.demo) this._pop(`${this.pitch.kmh}km/h${this.pitch.kmh >= 140 ? '!' : ''}`, rp.x + 150 * this.ui, rp.y + 40 * this.ui, '#fff', 34 * this.ui);
     if (B.cpu) this._cpuPlanSwing();
     this._setState('pitch');
+    this.lesson?.thrown();
   }
 
   // 컴퓨터 타자: 가끔 안 치고, 칠 때는 타이밍·높이가 조금씩 틀림 (빠른 공일수록 더)
@@ -561,6 +565,7 @@ export class BaseballEngine {
     if (q > 0.75) this.snd('cheer');
     this.camMode = 'hit'; this.camHit = { t: 0 };
     this._setState('hit');
+    this.lesson?.hit();
   }
 
   _launch(side, { x0, y0, z0, D, th, alpha, ev, pf }) {
@@ -592,6 +597,7 @@ export class BaseballEngine {
     const pt = this.pitch;
     if (!pt || pt.resolved) return;
     pt.resolved = true;
+    if (this.lesson) { this.afterCall = 'next'; this._setState('call'); return; }
     const B = this.players[this.batSide], g = this.game;
     g.strikes++;
     if (g.strikes >= RULES.STRIKES) {
@@ -639,7 +645,7 @@ export class BaseballEngine {
 
   // 이번 회에 남은 공 (📺 카메라만. 제한이 없으면 Infinity)
   _pitchesLeft() { return this.input && !this.touchMode && !this.demo && RULES.CAMERA_MAX_PITCH ? RULES.CAMERA_MAX_PITCH - this.game.pitches : Infinity; }
-  _nextPitch() { if (this._pitchesLeft() <= 0) this._changeSides(); else this._newPitch(); }
+  _nextPitch() { if (this.lesson) { this.lesson.again(); return; } if (this._pitchesLeft() <= 0) this._changeSides(); else this._newPitch(); }
 
   _changeSides() {
     const g = this.game;
@@ -684,6 +690,7 @@ export class BaseballEngine {
     const STEP = 1 / 120;
     let n = 0;
     while (this._acc >= STEP && n < 24) { this._update(STEP); this._acc -= STEP; n++; }
+    if (this.lesson && !this.frozen) this.coach?.update(dt);
     try { this.render(); } catch (e) { console.warn(e); }
     this._fpsN++;
     if (now - this._fpsT > 1000) { this.fps = this._fpsN * 1000 / (now - this._fpsT); this._fpsN = 0; this._fpsT = now; }
@@ -720,6 +727,7 @@ export class BaseballEngine {
   }
 
   _windupStep() {
+    if (this.lesson) { this.lesson.windup(); return; }
     const P = this.players[this.pitSide];
     if (P.cpu) {
       if (this.stateT > this.cpuWind) {
@@ -931,8 +939,7 @@ export class BaseballEngine {
     this._drawFx(c);
     if (this.state !== 'idle' && !this.demo) {
       if (this.input && !this.touchMode && this.state !== 'hit') this._drawPips(c);   // 친 공이 날아가는 동안엔 작은 창 숨김
-      this._drawHud(c);
-      this._drawGuide(c);
+      if (!this.lesson) { this._drawHud(c); this._drawGuide(c); }
     }
     if (this.touchMode && (this.state === 'lobby' || (this.state === 'over' && this.stateT > 2.6))) this._drawTouchReady(c);
     this._drawOverlays(c);
