@@ -5,6 +5,8 @@ import { addLocal, localBoard, normalizeOnline, clearLocal } from './ranking.js'
 import { online, errorText } from './api.js';
 import { renderBoard } from './chart.js';
 import * as fs from './fullscreen.js';
+import { wantsPractice, askPractice } from './coach.js';
+import { startLearn, KEY as LEARN } from './learn.js';
 import { BaseballEngine } from './game.js';
 import { BallSound } from './sound.js';
 import { DuoVision } from './duo-vision.js';
@@ -235,6 +237,11 @@ $('#btn-cam-switch').addEventListener('click', async () => {
     try { await vision.startCamera({ facing: settings.facing }); } catch { showCamError(e); }
   }
 });
+
+// ── 따라 하기 (처음 한 번. 카메라와 폰은 따로) ──
+engine.wantLearn = () => wantsPractice(LEARN, engine.touchMode ? 'touch' : 'camera');
+engine.on('learn', () => { show('learn'); startLearn(engine, { host: stageEl, mute: () => !settings.sfx, onDone: () => engine.startCountdown(true) }); });
+$('#btn-practice').addEventListener('click', () => { askPractice(); show('title'); });
 
 // ── 경기 ──
 // 온라인 랭킹: 경기 시작(3·2·1) 때 사람 선수마다 1회용 세션을 받아 둠 (서버 시계로 경기 시간 확인)
