@@ -13,6 +13,7 @@ import { SCREEN, FIELD, LEVELS, RULES, SIDE_COLORS, SIDE_LABELS, DISPLAY_LAG, CA
 import { ArmReader } from './gesture.js';
 import { Cam3, drawField, drawBall, drawBall3, drawZone, zoneRect, drawPitcher, drawBatter, drawMitt, drawSprite, drawMittArt, groundRing, fenceAt, text, rrect, INK, FONT } from './view3d.js';
 import { ART, POSE, BPOSE, sheetFor, loadArt } from './art.js';
+import { Juice } from './juice.js';
 
 const TAU = Math.PI * 2, D2R = Math.PI / 180;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -74,6 +75,7 @@ export class BaseballEngine {
     this.pAnim = { arm: 0.9, ball: true, throwT: -1, lean: 0 };
     this.aim = null; this.tSwing = null; this.cpuWind = 1.5;
     this.fx = []; this.pops = []; this.banner = null; this.hint = null;
+    this.juice = new Juice({ ink: INK }); // 포수가 '퍽' 받는 순간 (js/juice.js). 방망이에 맞는 순간은 _hit 쪽 효과
     this.hitStop = 0; this.shake = 0; this.flash = 0;
     this.demo = false; this.debug = false; this.lagDisplay = DISPLAY_LAG.normal.sec; this.lagLearned = 0;
     this.lastSwing = null;
@@ -752,7 +754,10 @@ export class BaseballEngine {
       if (b.z <= FIELD.CATCH_Z) {
         pt.caught = true; b.z = FIELD.CATCH_Z; b.x = pt.tx; b.y = pt.ty - 0.02;
         b.mode = 'caught'; this.mittPop = 1;
-        if (!pt.swung || pt.miss) this.snd('mitt');
+        if (!pt.swung || pt.miss) {
+          this.snd('mitt');
+          if (!this.demo) { const q = this.cam.proj(b.x, b.y, b.z); this.juice.fit(this.W, this.H); this.juice.hit(q.x, q.y, { c: '#ffb35c', p: 0.5, pow: false, word: '퍽!', dy: this.juice.u * 13, k: 0 }); }
+        }
       }
     }
     // 컴퓨터 타자 스윙
@@ -914,6 +919,7 @@ export class BaseballEngine {
     setTimeout(() => this.snd('firework'), delay * 1000);
   }
   _updateFx(dt) {
+    this.juice.update(dt);
     for (const f of this.fx) {
       f.t += dt;
       if (f.k === 'dot') { f.vy += 600 * dt; f.x += f.vx * dt; f.y += f.vy * dt; }
@@ -936,7 +942,7 @@ export class BaseballEngine {
     this._drawWorld(c);
     c.restore();
     if (this.flash > 0) { c.fillStyle = `rgba(255,255,240,${this.flash * 0.35})`; c.fillRect(0, 0, W, H); }
-    this._drawFx(c);
+    this._drawFx(c); this.juice.fit(W, H); this.juice.draw(c);
     if (this.state !== 'idle' && !this.demo) {
       if (this.input && !this.touchMode && this.state !== 'hit') this._drawPips(c);   // 친 공이 날아가는 동안엔 작은 창 숨김
       if (!this.lesson) { this._drawHud(c); this._drawGuide(c); }
